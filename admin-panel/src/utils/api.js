@@ -74,6 +74,18 @@ const apiClient = {
   put: (url, data, config) => api.put(url, data, config).then((res) => res.data),
   delete: (url, config) => api.delete(url, config).then((res) => res.data),
   request: (config) => api.request(config).then((res) => res.data),
+  uploadResumeDocument: (file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/api/content/resume', formData, {
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          onProgress(percent);
+        }
+      },
+    }).then((res) => res.data);
+  },
 };
 
 export default apiClient;
