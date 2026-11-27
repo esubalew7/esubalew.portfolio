@@ -8,7 +8,7 @@ import {
   uploadCvDocument,
   deleteCloudinaryRawAsset,
 } from '../middleware/documentUpload.js';
-import protect from '../middleware/authMiddleware.js';
+import protect, { adminOnly } from '../middleware/authMiddleware.js';
 import {
   uploadResumeDocument,
   updateContent,
@@ -201,7 +201,7 @@ describe('CV Management Phase 1 - Architecture & Security Verification', () => {
   });
 
   // 8. Rollback and Cleanup on Database Failure
-  test('8. Cloudinary asset is safely rolled back if MongoDB persistence fails', async () => {
+  test('8. Cloudinary asset is safely rolled back if MongoDB persistence fails and non-persistence is confirmed', async () => {
     let destroyedPublicId = null;
     const originalFindOne = PortfolioContent.findOne;
     const originalFindOneAndUpdate = PortfolioContent.findOneAndUpdate;
@@ -231,8 +231,13 @@ describe('CV Management Phase 1 - Architecture & Security Verification', () => {
       return { result: 'ok' };
     };
 
-    PortfolioContent.findOne = async () => ({ _id: 'mock-id' });
-    // Simulate MongoDB connection failure
+    // Recheck returns old active CV, confirming non-persistence
+    PortfolioContent.findOne = async () => ({
+      _id: 'mock-id',
+      resume: { publicId: 'portfolio-cv/old_cv_v1.pdf', url: '/resume.pdf' },
+    });
+
+    // Simulate MongoDB connection failure on atomic update
     PortfolioContent.findOneAndUpdate = async () => {
       throw new Error('MongoNetworkTimeoutError: connection lost during atomic update');
     };
@@ -254,7 +259,7 @@ describe('CV Management Phase 1 - Architecture & Security Verification', () => {
       // Must not report success
       assert.equal(res.statusCode, 500);
       assert.equal(res.body.success, false);
-      assert.ok(res.body.message.includes('Upload rolled back'));
+      assert.ok(res.body.message.includes('Active CV remains unchanged'));
       assert.equal(destroyedPublicId, 'portfolio-cv/cv_to_destroy.pdf', 'Orphaned Cloudinary asset must be destroyed');
     } finally {
       PortfolioContent.findOne = originalFindOne;
@@ -440,6 +445,259 @@ describe('CV Management Phase 1 - Architecture & Security Verification', () => {
       assert.ok(res.body.error.includes('Cloudinary API connection timeout'));
     } finally {
       cloudinary.uploader.upload_stream = originalUploadStream;
+    }
+  });
+
+  // 14. Authenticated Non-Admin Upload Rejection (adminOnly middleware)
+  test('14. Authenticated non-admin user is rejected with HTTP 403 Forbidden', async () => {
+    const req = {
+      user: {
+        id: 'regular-user-id-123',
+        role: 'Viewer',
+      },
+    };
+    const res = createMockRes();
+    let nextCalled = false;
+
+    await adminOnly(req, res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, false, 'next() must not be called for non-admin user');
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.message.includes('Administrator privileges required'));
+  });
+
+  // 15. Authorized Admin Access (adminOnly middleware)
+  test('15. Authorized administrator user is granted access by adminOnly middleware', async () => {
+    const req = {
+      user: {
+        id: 'admin-id-123',
+        role: 'Administrator',
+      },
+    };
+    const res = createMockRes();
+    let nextCalled = false;
+
+    await adminOnly(req, res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, true, 'next() must be called for authorized administrator');
+    assert.equal(res.statusCode, 200);
+  });
+
+  // 16. MongoDB Update Timeout After Successful Commit (Safe Reconciliation)
+  test('16. MongoDB timeout after successful commit: safe reconciliation confirms active state and does NOT delete active CV', async () => {
+    let destroyCalled = false;
+    const committedPublicId = 'portfolio-cv/cv_committed_timeout.pdf';
+    const committedUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/cv_committed_timeout.pdf';
+
+    const originalFindOne = PortfolioContent.findOne;
+    const originalFindOneAndUpdate = PortfolioContent.findOneAndUpdate;
+    const originalUploadStream = cloudinary.uploader.upload_stream;
+    const originalDestroy = cloudinary.uploader.destroy;
+
+    cloudinary.uploader.upload_stream = (options, callback) => {
+      const writable = new Writable({
+        write(chunk, encoding, next) { next(); },
+        final(cb) {
+          cb();
+          callback(null, {
+            secure_url: committedUrl,
+            public_id: committedPublicId,
+            resource_type: 'raw',
+          });
+        },
+      });
+      return writable;
+    };
+
+    cloudinary.uploader.destroy = async () => {
+      destroyCalled = true;
+      return { result: 'ok' };
+    };
+
+    // Simulate initial findOne before atomic update
+    let findOneCallCount = 0;
+    PortfolioContent.findOne = async () => {
+      findOneCallCount++;
+      if (findOneCallCount === 1) {
+        // Initial lookup before update
+        return { _id: 'mock-doc-id', resume: { publicId: 'portfolio-cv/old.pdf' } };
+      }
+      // Reconciliation recheck lookup: returns document where write actually committed!
+      return {
+        _id: 'mock-doc-id',
+        resume: { publicId: committedPublicId, url: committedUrl },
+      };
+    };
+
+    // Simulate connection timeout throwing right at the end of findOneAndUpdate
+    PortfolioContent.findOneAndUpdate = async () => {
+      throw new Error('MongoServerSelectionError: socket timeout waiting for response');
+    };
+
+    const validPdfBuffer = Buffer.from('%PDF-1.7\nSample binary content\n%%EOF');
+    const req = {
+      file: {
+        buffer: validPdfBuffer,
+        originalname: 'Committed_Timeout.pdf',
+        size: 190000,
+        mimetype: 'application/pdf',
+      },
+    };
+    const res = createMockRes();
+
+    try {
+      await uploadResumeDocument(req, res);
+
+      // Safe reconciliation confirms the write committed on DB!
+      // Must NOT destroy the newly committed asset
+      assert.equal(destroyCalled, false, 'Committed CV must NOT be destroyed by rollback logic');
+      // Must return HTTP 200 confirming success
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.success, true);
+      assert.equal(res.body.data.publicId, committedPublicId);
+    } finally {
+      PortfolioContent.findOne = originalFindOne;
+      PortfolioContent.findOneAndUpdate = originalFindOneAndUpdate;
+      cloudinary.uploader.upload_stream = originalUploadStream;
+      cloudinary.uploader.destroy = originalDestroy;
+    }
+  });
+
+  // 17. MongoDB Unavailable During Reconciliation (Safe Asset Preservation)
+  test('17. MongoDB unavailable during reconciliation: safe reconciliation preserves uploaded asset without deleting it', async () => {
+    let destroyCalled = false;
+    const ambiguousPublicId = 'portfolio-cv/cv_ambiguous_db_down.pdf';
+    const ambiguousUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/cv_ambiguous_db_down.pdf';
+
+    const originalFindOne = PortfolioContent.findOne;
+    const originalFindOneAndUpdate = PortfolioContent.findOneAndUpdate;
+    const originalUploadStream = cloudinary.uploader.upload_stream;
+    const originalDestroy = cloudinary.uploader.destroy;
+
+    cloudinary.uploader.upload_stream = (options, callback) => {
+      const writable = new Writable({
+        write(chunk, encoding, next) { next(); },
+        final(cb) {
+          cb();
+          callback(null, {
+            secure_url: ambiguousUrl,
+            public_id: ambiguousPublicId,
+            resource_type: 'raw',
+          });
+        },
+      });
+      return writable;
+    };
+
+    cloudinary.uploader.destroy = async () => {
+      destroyCalled = true;
+      return { result: 'ok' };
+    };
+
+    // Both atomic update AND reconciliation query fail because DB is down
+    PortfolioContent.findOne = async () => {
+      throw new Error('MongoNetworkError: connection refused at 127.0.0.1:27017');
+    };
+    PortfolioContent.findOneAndUpdate = async () => {
+      throw new Error('MongoNetworkError: connection refused at 127.0.0.1:27017');
+    };
+
+    const validPdfBuffer = Buffer.from('%PDF-1.7\nSample binary content\n%%EOF');
+    const req = {
+      file: {
+        buffer: validPdfBuffer,
+        originalname: 'Ambiguous_Upload.pdf',
+        size: 180000,
+        mimetype: 'application/pdf',
+      },
+    };
+    const res = createMockRes();
+
+    try {
+      await uploadResumeDocument(req, res);
+
+      // In ambiguous state, Cloudinary asset must NOT be destroyed!
+      assert.equal(destroyCalled, false, 'Asset must be preserved when DB status is ambiguous');
+      assert.equal(res.statusCode, 503);
+      assert.equal(res.body.success, false);
+      assert.equal(res.body.reconciliationInfo.preserved, true);
+      assert.equal(res.body.reconciliationInfo.publicId, ambiguousPublicId);
+    } finally {
+      PortfolioContent.findOne = originalFindOne;
+      PortfolioContent.findOneAndUpdate = originalFindOneAndUpdate;
+      cloudinary.uploader.upload_stream = originalUploadStream;
+      cloudinary.uploader.destroy = originalDestroy;
+    }
+  });
+
+  // 18. Existing Active CV Remains Accessible in Failure Scenarios
+  test('18. Existing active CV remains intact and accessible in all failure scenarios', async () => {
+    const historicalPublicId = 'portfolio-cv/original_active_cv.pdf';
+    const destroyedIds = [];
+
+    const originalFindOne = PortfolioContent.findOne;
+    const originalFindOneAndUpdate = PortfolioContent.findOneAndUpdate;
+    const originalUploadStream = cloudinary.uploader.upload_stream;
+    const originalDestroy = cloudinary.uploader.destroy;
+
+    cloudinary.uploader.upload_stream = (options, callback) => {
+      const writable = new Writable({
+        write(chunk, encoding, next) { next(); },
+        final(cb) {
+          cb();
+          callback(null, {
+            secure_url: 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/new_candidate.pdf',
+            public_id: 'portfolio-cv/new_candidate.pdf',
+            resource_type: 'raw',
+          });
+        },
+      });
+      return writable;
+    };
+
+    cloudinary.uploader.destroy = async (publicId) => {
+      destroyedIds.push(publicId);
+      return { result: 'ok' };
+    };
+
+    // Return historical document
+    PortfolioContent.findOne = async () => ({
+      _id: 'mock-doc',
+      resume: { publicId: historicalPublicId, url: 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/original_active_cv.pdf' },
+    });
+
+    PortfolioContent.findOneAndUpdate = async () => {
+      throw new Error('Simulation of persistence rejection');
+    };
+
+    const validPdfBuffer = Buffer.from('%PDF-1.7\nSample binary content\n%%EOF');
+    const req = {
+      file: {
+        buffer: validPdfBuffer,
+        originalname: 'Failing_Attempt.pdf',
+        size: 200000,
+        mimetype: 'application/pdf',
+      },
+    };
+    const res = createMockRes();
+
+    try {
+      await uploadResumeDocument(req, res);
+
+      // Verify that the historical public ID was NEVER destroyed
+      assert.ok(!destroyedIds.includes(historicalPublicId), 'Historical CV must never be targeted for deletion');
+      // Only the newly attempted candidate was cleaned up
+      assert.deepEqual(destroyedIds, ['portfolio-cv/new_candidate.pdf']);
+    } finally {
+      PortfolioContent.findOne = originalFindOne;
+      PortfolioContent.findOneAndUpdate = originalFindOneAndUpdate;
+      cloudinary.uploader.upload_stream = originalUploadStream;
+      cloudinary.uploader.destroy = originalDestroy;
     }
   });
 
