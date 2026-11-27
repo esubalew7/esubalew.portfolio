@@ -26,6 +26,7 @@ import NavbarEditor from './pages/content/NavbarEditor';
 import FooterEditor from './pages/content/FooterEditor';
 import SocialLinksEditor from './pages/content/SocialLinksEditor';
 import MediaLibrary from './pages/content/MediaLibrary';
+import ResumeEditor from './pages/content/ResumeEditor';
 import Security from './pages/Security';
 import Verify2FA from './pages/auth/Verify2FA';
 import PortfolioMetrics from './pages/dashboard/PortfolioMetrics';
@@ -69,6 +70,7 @@ const App = () => {
                 <Route path="content/footer" element={<FooterEditor />} />
                 <Route path="content/social-links" element={<SocialLinksEditor />} />
                 <Route path="content/media-library" element={<MediaLibrary />} />
+                <Route path="content/resume" element={<ResumeEditor />} />
                 <Route path="metrics" element={<PortfolioMetrics />} />
               </Route>
 
