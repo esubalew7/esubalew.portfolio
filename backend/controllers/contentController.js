@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { emitContentSectionUpdated } from "../socket/emitters.js";
 import { createNotification } from "../services/notificationService.js";
 import { propagateHeroToDependents } from "../services/contentPropagationService.js";
+import { uploadPdfToCloudinary, deleteCloudinaryRawAsset } from "../middleware/documentUpload.js";
 
 const SOCIAL_PLATFORMS_DEFAULT = [
   { platform: "GitHub", url: "https://github.com/esubalew7", enabled: true },
@@ -445,6 +446,13 @@ const getDefaultContent = () => ({
     title: "Resume",
     url: "/resume.pdf",
     buttonText: "Download Resume",
+    publicId: "",
+    resourceType: "raw",
+    fileName: "",
+    fileSize: 0,
+    format: "pdf",
+    updatedAt: null,
+    version: "",
   },
   contactInfo: {
     email: "esubalew392@gmail.com",
@@ -790,6 +798,17 @@ export const updateContent = async (req, res) => {
       updatedFields.push("footer");
     }
 
+    if (updatedFields.includes("resume") && content.resume?.url) {
+      if (content.experience) {
+        content.experience.resumeUrl = content.resume.url;
+        if (!updatedFields.includes("experience")) updatedFields.push("experience");
+      }
+      if (content.hero?.cta?.secondary) {
+        content.hero.cta.secondary.link = content.resume.url;
+        if (!updatedFields.includes("hero")) updatedFields.push("hero");
+      }
+    }
+
     await content.save();
 
     const propagated = propagateHeroToDependents(content);
@@ -803,20 +822,24 @@ export const updateContent = async (req, res) => {
       await content.save();
     }
 
-    for (const section of updatedFields) {
-      emitContentSectionUpdated(section, content[section]);
-    }
+    try {
+      for (const section of updatedFields) {
+        emitContentSectionUpdated(section, content[section]);
+      }
 
-    if (updatedFields.length > 0) {
-      const sectionNames = updatedFields.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(', ');
-      await createNotification({
-        type: "content",
-        title: "Content updated",
-        description: `${updatedFields.length} section(s) updated`,
-        message: sectionNames,
-        relatedId: content._id,
-        relatedModel: "PortfolioContent",
-      });
+      if (updatedFields.length > 0) {
+        const sectionNames = updatedFields.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(', ');
+        await createNotification({
+          type: "content",
+          title: "Content updated",
+          description: `${updatedFields.length} section(s) updated`,
+          message: sectionNames,
+          relatedId: content._id,
+          relatedModel: "PortfolioContent",
+        });
+      }
+    } catch (socketOrNotifyErr) {
+      console.warn("Socket or notification dispatch warning:", socketOrNotifyErr.message);
     }
 
     res.status(200).json({ success: true, data: content });
@@ -874,5 +897,132 @@ export const updateSocialLinks = async (req, res) => {
     res.status(200).json({ success: true, data: content.socialLinks });
   } catch (error) {
     res.status(500).json({ success: false, message: "Server Error", error: error.message });
+  }
+};
+
+/**
+ * POST /api/content/resume
+ * Authenticated administrator endpoint to upload a new CV PDF document to Cloudinary raw storage
+ * and atomically synchronize the active CV URL across resume, experience, and hero sections.
+ */
+export const uploadResumeDocument = async (req, res) => {
+  let uploadedCloudinaryAsset = null;
+
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({
+        success: false,
+        message: 'No document file uploaded. Please provide a PDF file with field name "file".',
+      });
+    }
+
+    const { buffer, originalname, size } = req.file;
+
+    // 1. Upload to Cloudinary using raw resource type in portfolio-cv folder
+    let cloudinaryResult;
+    try {
+      cloudinaryResult = await uploadPdfToCloudinary(buffer, originalname);
+      uploadedCloudinaryAsset = cloudinaryResult;
+    } catch (uploadError) {
+      console.error("Cloudinary CV upload failure:", uploadError.message);
+      return res.status(502).json({
+        success: false,
+        message: "Failed to upload document to Cloudinary storage",
+        error: uploadError.message,
+      });
+    }
+
+    const secureUrl = cloudinaryResult.secure_url || cloudinaryResult.url;
+    const publicId = cloudinaryResult.public_id;
+    const resourceType = cloudinaryResult.resource_type || "raw";
+    const format = cloudinaryResult.format || "pdf";
+    const uploadedAt = new Date();
+    const version = String(cloudinaryResult.version || "");
+
+    // 2. Persist to MongoDB atomically across all 3 CV locations
+    let updatedContent;
+    try {
+      let content = await PortfolioContent.findOne();
+      if (!content) {
+        content = await PortfolioContent.create(getDefaultContent());
+      }
+
+      updatedContent = await PortfolioContent.findOneAndUpdate(
+        { _id: content._id },
+        {
+          $set: {
+            "resume.url": secureUrl,
+            "resume.publicId": publicId,
+            "resume.resourceType": resourceType,
+            "resume.fileName": originalname,
+            "resume.fileSize": size,
+            "resume.format": format,
+            "resume.version": version,
+            "resume.updatedAt": uploadedAt,
+            "experience.resumeUrl": secureUrl,
+            "hero.cta.secondary.link": secureUrl,
+          },
+        },
+        { new: true, runValidators: true }
+      );
+    } catch (dbError) {
+      console.error("MongoDB CV persistence failure:", dbError.message);
+
+      // Rollback: Clean up newly uploaded orphaned Cloudinary asset
+      if (uploadedCloudinaryAsset?.public_id) {
+        try {
+          await deleteCloudinaryRawAsset(uploadedCloudinaryAsset.public_id);
+        } catch (cleanupError) {
+          console.error("Orphaned Cloudinary asset cleanup error:", cleanupError.message);
+        }
+      }
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to persist CV metadata to database. Upload rolled back.",
+        error: dbError.message,
+      });
+    }
+
+    // 3. Emit real-time updates and notification (non-blocking)
+    try {
+      if (updatedContent?.resume) emitContentSectionUpdated("resume", updatedContent.resume);
+      if (updatedContent?.experience) emitContentSectionUpdated("experience", updatedContent.experience);
+      if (updatedContent?.hero) emitContentSectionUpdated("hero", updatedContent.hero);
+
+      await createNotification({
+        type: "content",
+        title: "CV updated",
+        description: `CV PDF "${originalname}" uploaded successfully`,
+        message: "Resume, Experience, and Hero links synchronized",
+        relatedId: updatedContent._id,
+        relatedModel: "PortfolioContent",
+      });
+    } catch (notifyErr) {
+      console.warn("CV notification dispatch warning:", notifyErr.message);
+    }
+
+    // 4. Return consistent API response containing CV metadata
+    return res.status(200).json({
+      success: true,
+      message: "CV uploaded and synchronized successfully",
+      data: {
+        secureUrl,
+        publicId,
+        resourceType,
+        originalFilename: originalname,
+        format,
+        fileSize: size,
+        uploadedAt,
+        version,
+      },
+    });
+  } catch (error) {
+    console.error("Unexpected error in uploadResumeDocument:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Unexpected server error during CV upload",
+      error: error.message,
+    });
   }
 };
