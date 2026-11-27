@@ -1,5 +1,5 @@
 import express from "express";
-import protect from "../middleware/authMiddleware.js";
+import protect, { adminOnly } from "../middleware/authMiddleware.js";
 import { uploadCvDocument } from "../middleware/documentUpload.js";
 import {
   getContent,
@@ -18,8 +18,8 @@ router.get("/", getContent);
 
 router.put("/", protect, updateContent);
 
-// Authenticated route for CV document PDF upload and multi-field synchronization
-router.post("/resume", protect, uploadCvDocument, uploadResumeDocument);
+// Authenticated administrator route for CV document PDF upload and multi-field synchronization
+router.post("/resume", protect, adminOnly, uploadCvDocument, uploadResumeDocument);
 
 router.get("/social-links", getSocialLinks);
 

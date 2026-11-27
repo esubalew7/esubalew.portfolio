@@ -966,22 +966,63 @@ export const uploadResumeDocument = async (req, res) => {
         { new: true, runValidators: true }
       );
     } catch (dbError) {
-      console.error("MongoDB CV persistence failure:", dbError.message);
+      console.error("MongoDB CV persistence error. Initiating safe reconciliation check:", dbError.message);
 
-      // Rollback: Clean up newly uploaded orphaned Cloudinary asset
-      if (uploadedCloudinaryAsset?.public_id) {
-        try {
-          await deleteCloudinaryRawAsset(uploadedCloudinaryAsset.public_id);
-        } catch (cleanupError) {
-          console.error("Orphaned Cloudinary asset cleanup error:", cleanupError.message);
+      // 4. Query MongoDB again to determine whether the document references the newly uploaded publicId
+      let reconciliationDetermined = false;
+      let isNewAssetActiveInDb = false;
+
+      try {
+        const recheckContent = await PortfolioContent.findOne();
+        reconciliationDetermined = true;
+        if (
+          recheckContent?.resume?.publicId === publicId ||
+          (recheckContent?.resume?.url && recheckContent.resume.url === secureUrl)
+        ) {
+          isNewAssetActiveInDb = true;
+          updatedContent = recheckContent;
         }
+      } catch (reconError) {
+        console.error("MongoDB reconciliation check failed (database unreachable):", reconError.message);
+        reconciliationDetermined = false;
       }
 
-      return res.status(500).json({
-        success: false,
-        message: "Failed to persist CV metadata to database. Upload rolled back.",
-        error: dbError.message,
-      });
+      // 5. If the new asset is confirmed as the active CV, DO NOT delete it!
+      if (reconciliationDetermined && isNewAssetActiveInDb) {
+        console.log(`[Reconciliation] Asset ${publicId} confirmed active in MongoDB despite initial timeout. Preserving Cloudinary asset.`);
+        // Proceed to notification and return success since record is active
+      } else if (reconciliationDetermined && !isNewAssetActiveInDb) {
+        // 6. Confirmed NOT persisted and asset is NOT active: safe to delete newly uploaded orphan
+        console.log(`[Reconciliation] Asset ${publicId} confirmed not active in MongoDB. Deleting orphaned Cloudinary asset.`);
+        if (uploadedCloudinaryAsset?.public_id) {
+          try {
+            await deleteCloudinaryRawAsset(uploadedCloudinaryAsset.public_id);
+          } catch (cleanupError) {
+            console.error("Orphaned Cloudinary asset cleanup error:", cleanupError.message);
+          }
+        }
+
+        return res.status(500).json({
+          success: false,
+          message: "Failed to persist CV metadata to database. Active CV remains unchanged.",
+          error: dbError.message,
+        });
+      } else {
+        // 7. Database state cannot be determined because MongoDB remains unavailable:
+        // DO NOT delete the Cloudinary asset. Preserve it and log enough information for safe reconciliation.
+        console.warn(`[CRITICAL RECONCILIATION] Database unavailable. Preserving Cloudinary asset ${publicId} to prevent active data loss. URL: ${secureUrl}`);
+
+        return res.status(503).json({
+          success: false,
+          message: "Database unavailable during persistence and reconciliation. Uploaded asset preserved in storage.",
+          error: dbError.message,
+          reconciliationInfo: {
+            publicId,
+            secureUrl,
+            preserved: true,
+          },
+        });
+      }
     }
 
     // 3. Emit real-time updates and notification (non-blocking)
