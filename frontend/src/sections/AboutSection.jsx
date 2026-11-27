@@ -7,6 +7,7 @@ import { AnimatedCounter } from '../components/AnimatedCounter';
 import { AboutSkeleton } from '../components/SkeletonLoader';
 import { getCloudinaryUrl } from '../utils/cloudinary';
 import { scrollToSectionById } from '../utils/sectionNavigation';
+import { resolveActiveCvUrl } from '../utils/cvResolver.js';
 
 /**
  * Catches WebGL canvas crashes gracefully without breaking the layout
@@ -598,7 +599,7 @@ function LeftColumn({ about, hero, contactInfo, isDarkMode, education, academicY
       <MetricsTable
         stats={about?.stats}
         location={contactInfo?.location}
-        resumeUrl={about?.resume?.url || '/resume.pdf'}
+        resumeUrl={resolveActiveCvUrl({ ...about, resume })}
         education={education}
         academicYear={academicYear}
       />

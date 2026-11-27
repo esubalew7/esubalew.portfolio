@@ -13,6 +13,7 @@ import {
   formatTable,
   cleanTitle,
 } from './terminalFormatter.js';
+import { resolveActiveCvUrl } from '../../utils/cvResolver.js';
 
 export function buildCommandRegistry({ content = {}, projects = [] } = {}) {
   const terminalConfig = content.terminal || {};
@@ -88,7 +89,7 @@ export function buildCommandRegistry({ content = {}, projects = [] } = {}) {
   const experienceData = content.experience || {};
   const certificatesData = Array.isArray(content.certificates) ? content.certificates : [];
   const socialLinksData = Array.isArray(content.socialLinks) ? content.socialLinks : [];
-  const resumeUrl = content.resume?.url || '/resume.pdf';
+  const resumeUrl = resolveActiveCvUrl(content);
 
   const githubSocial = socialLinksData.find(
     (s) => (s.platform || '').toLowerCase() === 'github'
@@ -171,9 +172,9 @@ export function buildCommandRegistry({ content = {}, projects = [] } = {}) {
 
         const statsList = Array.isArray(aboutData.stats) && aboutData.stats.length
           ? aboutData.stats
-              .filter((s) => s && (s.label || s.value !== undefined))
-              .map((s) => `  • ${s.value}${s.suffix || ''} — ${s.label}`)
-              .join('\n')
+            .filter((s) => s && (s.label || s.value !== undefined))
+            .map((s) => `  • ${s.value}${s.suffix || ''} — ${s.label}`)
+            .join('\n')
           : '  • 3+ — Years of production code\n  • 15+ — Full-stack systems shipped\n  • 3 — Live production stacks';
 
         // Extract real competency names without any [object Object] leaks
@@ -211,14 +212,14 @@ export function buildCommandRegistry({ content = {}, projects = [] } = {}) {
             const catName = cat.name || 'Core Technologies';
             const items = Array.isArray(cat.items)
               ? cat.items
-                  .filter((i) => i.visible !== false)
-                  .map((i) => {
-                    const name = extractItemName(i);
-                    const tag = i.exp ? ` (${i.exp})` : (i.level ? ` (${i.level})` : '');
-                    return `${name}${tag}`;
-                  })
-                  .filter(Boolean)
-                  .join(', ')
+                .filter((i) => i.visible !== false)
+                .map((i) => {
+                  const name = extractItemName(i);
+                  const tag = i.exp ? ` (${i.exp})` : (i.level ? ` (${i.level})` : '');
+                  return `${name}${tag}`;
+                })
+                .filter(Boolean)
+                .join(', ')
               : '';
 
             output += `\n[ ${catName.toUpperCase()} ]\n  ${items || 'Production-grade tools and libraries'}\n`;
@@ -339,8 +340,8 @@ export function buildCommandRegistry({ content = {}, projects = [] } = {}) {
 
         const stations = Array.isArray(experienceData.categories)
           ? experienceData.categories
-              .filter((c) => c.published !== false)
-              .flatMap((c) => (Array.isArray(c.items) ? c.items.filter((i) => i.published !== false) : []))
+            .filter((c) => c.published !== false)
+            .flatMap((c) => (Array.isArray(c.items) ? c.items.filter((i) => i.published !== false) : []))
           : [];
 
         if (stations.length > 0) {

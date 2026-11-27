@@ -6,6 +6,7 @@ import { useTheme } from '../context/ThemeContext';
 import { scrollToSectionById } from '../utils/sectionNavigation';
 import { TECH_ICON_PATHS } from '../components/hero/techIconPaths';
 import { AvailabilityTicker } from '../components/common/AvailabilityTicker';
+import { resolveActiveCvUrl, triggerCvDownload } from '../utils/cvResolver.js';
 
 // Lazy-load the WebGL canvas so critical text renders in <100ms
 const CircuitCanvas = lazy(() => import('../components/hero/CircuitCanvas'));
@@ -220,17 +221,8 @@ function CTARow({
   };
 
   const handleResumeClick = (e) => {
-    if (resumeUrl && resumeUrl.startsWith('/')) {
-      e.preventDefault();
-      const link = document.createElement('a');
-      link.href = resumeUrl;
-      link.setAttribute('download', 'Esubalew_Molla_Resume.pdf');
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    }
+    e.preventDefault();
+    triggerCvDownload(resumeUrl, 'Esubalew_Molla_Resume.pdf');
   };
 
   return (
@@ -378,7 +370,7 @@ export const HeroSection = () => {
   const name = hero?.name || 'Esubalew Molla';
   const desc = hero?.description ||
     'Building production-grade distributed systems, MERN platforms, and real-time web architecture — from API design to production deployment.';
-  const resumeUrl = resume?.url || '/resume.pdf';
+  const resumeUrl = resolveActiveCvUrl(content);
 
   const heroTitles = Array.isArray(hero?.titles) && hero.titles.length > 0 ? hero.titles : TYPEWRITER_ROLES;
   const role = useTypewriter(heroTitles, 70, 35, 2400);

@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import CommandParser from './commandParser';
 import { buildCommandRegistry } from './commandRegistry';
 import { createLineId } from './terminalConstants';
+import { triggerCvDownload } from '../../utils/cvResolver.js';
 
 export function useTerminal({ content = {}, projects = [] } = {}) {
   const terminalConfig = content.terminal || {};
@@ -76,12 +77,7 @@ Type 'help' and press Enter to begin exploring.`;
     }
 
     if (result.type === 'download' && result.fileUrl) {
-      const link = document.createElement('a');
-      link.href = result.fileUrl;
-      link.download = result.fileName || 'Esubalew_Molla_Resume.pdf';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      triggerCvDownload(result.fileUrl, result.fileName || 'Esubalew_Molla_Resume.pdf');
     }
   }, []);
 
