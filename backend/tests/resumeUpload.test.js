@@ -701,5 +701,123 @@ describe('CV Management Phase 1 - Architecture & Security Verification', () => {
     }
   });
 
+  // 19. Phase 4.3: Cloudinary Raw Upload Configuration Verification
+  test('19. uploadPdfToCloudinary sets resource_type: raw, unique_filename: false, and preserves .pdf in public_id', async () => {
+    const { uploadPdfToCloudinary } = await import('../middleware/documentUpload.js');
+    let capturedOptions = null;
+    const originalUploadStream = cloudinary.uploader.upload_stream;
+
+    cloudinary.uploader.upload_stream = (options, callback) => {
+      capturedOptions = options;
+      const writable = new Writable({
+        write(chunk, encoding, next) { next(); },
+        final(cb) {
+          cb();
+          callback(null, {
+            secure_url: 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/' + options.public_id,
+            public_id: 'portfolio-cv/' + options.public_id,
+            resource_type: 'raw',
+          });
+        },
+      });
+      return writable;
+    };
+
+    try {
+      const buffer = Buffer.from('%PDF-1.4\nTest buffer\n%%EOF');
+      await uploadPdfToCloudinary(buffer, 'Senior_Software_Engineer_CV.pdf');
+
+      assert.equal(capturedOptions.resource_type, 'raw', 'Cloudinary must upload as resource_type: raw');
+      assert.equal(capturedOptions.unique_filename, false, 'unique_filename must be false to avoid mangling .pdf extension');
+      assert.ok(capturedOptions.public_id.endsWith('.pdf'), 'public_id must retain .pdf extension');
+      assert.ok(capturedOptions.public_id.startsWith('cv_'), 'public_id must have cv_ prefix');
+    } finally {
+      cloudinary.uploader.upload_stream = originalUploadStream;
+    }
+  });
+
+  // 20. Phase 4.3: Metadata Preservation on updateContent and Correlation ID
+  test('20. updateContent merges existing resume metadata and uploadResumeDocument returns correlationId', async () => {
+    const originalFindOne = PortfolioContent.findOne;
+    const originalFindOneAndUpdate = PortfolioContent.findOneAndUpdate;
+    const originalUploadStream = cloudinary.uploader.upload_stream;
+
+    cloudinary.uploader.upload_stream = (options, callback) => {
+      const writable = new Writable({
+        write(chunk, encoding, next) { next(); },
+        final(cb) {
+          cb();
+          callback(null, {
+            secure_url: 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/cv_test.pdf',
+            public_id: 'portfolio-cv/cv_test.pdf',
+            resource_type: 'raw',
+            format: 'pdf',
+          });
+        },
+      });
+      return writable;
+    };
+
+    const existingDoc = {
+      _id: 'content-singleton',
+      resume: {
+        title: 'Resume',
+        url: 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/active.pdf',
+        fileName: 'active.pdf',
+        fileSize: 350000,
+        publicId: 'portfolio-cv/active.pdf',
+        resourceType: 'raw',
+        format: 'pdf',
+      },
+      experience: { resumeUrl: 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/active.pdf' },
+      hero: { cta: { secondary: { link: 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/active.pdf' } } },
+      save: async function() { return this; },
+    };
+
+    PortfolioContent.findOne = async () => existingDoc;
+    PortfolioContent.findOneAndUpdate = async (q, u) => ({ ...existingDoc, resume: { ...existingDoc.resume, ...u.$set } });
+
+    try {
+      // 1. Verify correlationId on upload
+      const req = {
+        file: {
+          buffer: Buffer.from('%PDF-1.4\nTest\n%%EOF'),
+          originalname: 'Test_CV.pdf',
+          size: 100000,
+          mimetype: 'application/pdf',
+        },
+      };
+      const res = createMockRes();
+      await uploadResumeDocument(req, res);
+
+      assert.equal(res.statusCode, 200);
+      assert.ok(res.body.correlationId, 'upload response must include correlationId');
+      assert.ok(res.body.correlationId.startsWith('cv_'), 'correlationId must follow cv_ format');
+
+      // 2. Verify updateContent merges existing metadata
+      const updateReq = {
+        body: {
+          resume: {
+            title: 'Updated Resume Title',
+            buttonText: 'View My CV',
+          },
+        },
+      };
+      const updateRes = createMockRes();
+      await updateContent(updateReq, updateRes);
+
+      assert.equal(updateRes.statusCode, 200);
+      assert.equal(existingDoc.resume.title, 'Updated Resume Title');
+      assert.equal(existingDoc.resume.buttonText, 'View My CV');
+      assert.equal(existingDoc.resume.fileName, 'active.pdf', 'fileName must be preserved on resume update');
+      assert.equal(existingDoc.resume.fileSize, 350000, 'fileSize must be preserved on resume update');
+      assert.equal(existingDoc.resume.publicId, 'portfolio-cv/active.pdf', 'publicId must be preserved on resume update');
+    } finally {
+      PortfolioContent.findOne = originalFindOne;
+      PortfolioContent.findOneAndUpdate = originalFindOneAndUpdate;
+      cloudinary.uploader.upload_stream = originalUploadStream;
+    }
+  });
+
 });
 

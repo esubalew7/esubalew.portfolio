@@ -685,7 +685,7 @@ export const getContent = async (req, res) => {
 
     // Public visitor: filter out unpublished items & categories & certificates, and sort deterministically
     const raw = content.toObject ? content.toObject() : JSON.parse(JSON.stringify(content));
-    
+
     if (raw.experience?.categories) {
       raw.experience.categories = raw.experience.categories
         .filter(c => c.published !== false)
@@ -784,7 +784,16 @@ export const updateContent = async (req, res) => {
 
     for (const field of allowedFields) {
       if (req.body[field] !== undefined) {
-        content[field] = req.body[field];
+        if (field === "resume" && typeof req.body.resume === "object" && req.body.resume !== null) {
+          // Preserve existing uploaded CV metadata (fileName, fileSize, publicId, etc.) when updating resume settings
+          const existingResume = content.resume?.toObject ? content.resume.toObject() : (content.resume || {});
+          content.resume = {
+            ...existingResume,
+            ...req.body.resume,
+          };
+        } else {
+          content[field] = req.body[field];
+        }
         updatedFields.push(field);
       }
     }
@@ -907,26 +916,31 @@ export const updateSocialLinks = async (req, res) => {
  */
 export const uploadResumeDocument = async (req, res) => {
   let uploadedCloudinaryAsset = null;
+  const correlationId = `cv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
   try {
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({
         success: false,
+        correlationId,
         message: 'No document file uploaded. Please provide a PDF file with field name "file".',
       });
     }
 
     const { buffer, originalname, size } = req.file;
+    console.log(`[CV-Upload:${correlationId}] Ingested PDF document: "${originalname}" (${size} bytes)`);
 
     // 1. Upload to Cloudinary using raw resource type in portfolio-cv folder
     let cloudinaryResult;
     try {
       cloudinaryResult = await uploadPdfToCloudinary(buffer, originalname);
       uploadedCloudinaryAsset = cloudinaryResult;
+      console.log(`[CV-Upload:${correlationId}] Cloudinary raw upload succeeded: public_id=${cloudinaryResult.public_id}`);
     } catch (uploadError) {
-      console.error("Cloudinary CV upload failure:", uploadError.message);
+      console.error(`[CV-Upload:${correlationId}] Cloudinary CV upload failure:`, uploadError.message);
       return res.status(502).json({
         success: false,
+        correlationId,
         message: "Failed to upload document to Cloudinary storage",
         error: uploadError.message,
       });
@@ -965,8 +979,9 @@ export const uploadResumeDocument = async (req, res) => {
         },
         { new: true, runValidators: true }
       );
+      console.log(`[CV-Upload:${correlationId}] MongoDB atomic persistence complete for content._id=${content._id}`);
     } catch (dbError) {
-      console.error("MongoDB CV persistence error. Initiating safe reconciliation check:", dbError.message);
+      console.error(`[CV-Upload:${correlationId}] MongoDB CV persistence error. Initiating safe reconciliation check:`, dbError.message);
 
       // 4. Query MongoDB again to determine whether the document references the newly uploaded publicId
       let reconciliationDetermined = false;
@@ -983,37 +998,39 @@ export const uploadResumeDocument = async (req, res) => {
           updatedContent = recheckContent;
         }
       } catch (reconError) {
-        console.error("MongoDB reconciliation check failed (database unreachable):", reconError.message);
+        console.error(`[CV-Upload:${correlationId}] MongoDB reconciliation check failed (database unreachable):`, reconError.message);
         reconciliationDetermined = false;
       }
 
       // 5. If the new asset is confirmed as the active CV, DO NOT delete it!
       if (reconciliationDetermined && isNewAssetActiveInDb) {
-        console.log(`[Reconciliation] Asset ${publicId} confirmed active in MongoDB despite initial timeout. Preserving Cloudinary asset.`);
+        console.log(`[CV-Upload:${correlationId}] [Reconciliation] Asset ${publicId} confirmed active in MongoDB despite initial timeout. Preserving Cloudinary asset.`);
         // Proceed to notification and return success since record is active
       } else if (reconciliationDetermined && !isNewAssetActiveInDb) {
         // 6. Confirmed NOT persisted and asset is NOT active: safe to delete newly uploaded orphan
-        console.log(`[Reconciliation] Asset ${publicId} confirmed not active in MongoDB. Deleting orphaned Cloudinary asset.`);
+        console.log(`[CV-Upload:${correlationId}] [Reconciliation] Asset ${publicId} confirmed not active in MongoDB. Deleting orphaned Cloudinary asset.`);
         if (uploadedCloudinaryAsset?.public_id) {
           try {
             await deleteCloudinaryRawAsset(uploadedCloudinaryAsset.public_id);
           } catch (cleanupError) {
-            console.error("Orphaned Cloudinary asset cleanup error:", cleanupError.message);
+            console.error(`[CV-Upload:${correlationId}] Orphaned Cloudinary asset cleanup error:`, cleanupError.message);
           }
         }
 
         return res.status(500).json({
           success: false,
+          correlationId,
           message: "Failed to persist CV metadata to database. Active CV remains unchanged.",
           error: dbError.message,
         });
       } else {
         // 7. Database state cannot be determined because MongoDB remains unavailable:
         // DO NOT delete the Cloudinary asset. Preserve it and log enough information for safe reconciliation.
-        console.warn(`[CRITICAL RECONCILIATION] Database unavailable. Preserving Cloudinary asset ${publicId} to prevent active data loss. URL: ${secureUrl}`);
+        console.warn(`[CV-Upload:${correlationId}] [CRITICAL RECONCILIATION] Database unavailable. Preserving Cloudinary asset ${publicId} to prevent active data loss. URL: ${secureUrl}`);
 
         return res.status(503).json({
           success: false,
+          correlationId,
           message: "Database unavailable during persistence and reconciliation. Uploaded asset preserved in storage.",
           error: dbError.message,
           reconciliationInfo: {
@@ -1040,12 +1057,13 @@ export const uploadResumeDocument = async (req, res) => {
         relatedModel: "PortfolioContent",
       });
     } catch (notifyErr) {
-      console.warn("CV notification dispatch warning:", notifyErr.message);
+      console.warn(`[CV-Upload:${correlationId}] CV notification dispatch warning:`, notifyErr.message);
     }
 
     // 4. Return consistent API response containing CV metadata
     return res.status(200).json({
       success: true,
+      correlationId,
       message: "CV uploaded and synchronized successfully",
       data: {
         secureUrl,
@@ -1059,9 +1077,10 @@ export const uploadResumeDocument = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Unexpected error in uploadResumeDocument:", error.message);
+    console.error(`[CV-Upload:${correlationId}] Unexpected error in uploadResumeDocument:`, error.message);
     return res.status(500).json({
       success: false,
+      correlationId,
       message: "Unexpected server error during CV upload",
       error: error.message,
     });

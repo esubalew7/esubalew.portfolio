@@ -6,7 +6,7 @@ const rawBaseUrl =
     ? "http://127.0.0.1:5000"
     : "https://portfolio-backend-gxhv.onrender.com");
 
-const API_BASE_URL = rawBaseUrl.trim().replace(/\/$/, '');
+const API_BASE_URL = rawBaseUrl.trim().replace(/\/$/, '').replace(/\/api$/, '');
 
 // Axios instance configured for HttpOnly cookie auth + Bearer token fallback.
 // withCredentials: true ensures the cookie is sent cross-origin.

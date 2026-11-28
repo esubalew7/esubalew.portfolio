@@ -48,10 +48,10 @@ export const uploadPdfToCloudinary = (fileBuffer, originalName) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
         resource_type: 'raw',
-        folder: 'portfolio-cv',
+        folder: process.env.CLOUDINARY_CV_FOLDER || 'portfolio-cv',
         public_id: uniquePublicId,
         use_filename: false,
-        unique_filename: true,
+        unique_filename: false,
       },
       (error, result) => {
         if (error) {
