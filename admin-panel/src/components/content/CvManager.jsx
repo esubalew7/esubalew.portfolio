@@ -42,6 +42,9 @@ const CvManager = ({ resume, onUploadSuccess }) => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [dragActive, setDragActive] = useState(false);
 
+  // Replacement Confirmation Modal state
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+
   // In-dashboard PDF Preview & Download state
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -51,13 +54,22 @@ const CvManager = ({ resume, onUploadSuccess }) => {
   const [downloading, setDownloading] = useState(false);
 
   const fileInputRef = useRef(null);
+  const dropzoneRef = useRef(null);
 
-  // Active CV metadata resolution
+  // Active CV metadata resolution (without technical identifiers)
   const activeUrl = resume?.url || '/resume.pdf';
   const isFallback = isDefaultLocalFallback(activeUrl);
   const activeFileName = resolveCvFilename(resume);
-  const activeFileSize = formatCvFileSize(resume?.fileSize);
-  const activeUploadDate = formatCvUploadDate(resume?.updatedAt);
+  const activeFileSize = resume?.fileSize
+    ? formatCvFileSize(resume.fileSize)
+    : isFallback
+    ? '240 KB (Pre-bundled)'
+    : 'Not specified';
+  const activeUploadDate = resume?.updatedAt
+    ? formatCvUploadDate(resume.updatedAt)
+    : isFallback
+    ? 'Pre-bundled with portfolio'
+    : 'Date not recorded';
 
   // Revoke object URL on unmount to prevent memory leaks
   useEffect(() => {
@@ -68,17 +80,20 @@ const CvManager = ({ resume, onUploadSuccess }) => {
     };
   }, [previewBlobUrl]);
 
-  // Accessibility: close preview modal when Escape key is pressed
+  // Accessibility: close modals when Escape key is pressed
   useEffect(() => {
-    if (!previewOpen) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        handleClosePreview();
+        if (showConfirmModal) {
+          setShowConfirmModal(false);
+        } else if (previewOpen) {
+          handleClosePreview();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [previewOpen]);
+  }, [previewOpen, showConfirmModal]);
 
   const handleClosePreview = useCallback(() => {
     if (previewBlobUrl) {
@@ -235,16 +250,23 @@ const CvManager = ({ resume, onUploadSuccess }) => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Upload handler
-  const handleUpload = async () => {
+  // Trigger confirmation modal before executing upload
+  const handleUploadClick = () => {
     if (!selectedFile || uploading) return;
 
-    // Double-check validation before dispatch
     const validation = validateCvFile(selectedFile);
     if (!validation.valid) {
       setValidationError(validation.error);
       return;
     }
+
+    setShowConfirmModal(true);
+  };
+
+  // Execute upload after confirmation
+  const executeUpload = async () => {
+    if (!selectedFile || uploading) return;
+    setShowConfirmModal(false);
 
     try {
       setUploading(true);
@@ -256,7 +278,7 @@ const CvManager = ({ resume, onUploadSuccess }) => {
       });
 
       if (res && res.success) {
-        showToast('CV PDF uploaded and synchronized successfully!', 'success');
+        showToast('CV document uploaded and synchronized successfully!', 'success');
         setSelectedFile(null);
         setUploadProgress(100);
         if (fileInputRef.current) fileInputRef.current.value = '';
@@ -265,7 +287,7 @@ const CvManager = ({ resume, onUploadSuccess }) => {
           onUploadSuccess(res.data);
         }
       } else {
-        const errorMsg = res?.message || 'Failed to upload CV';
+        const errorMsg = res?.message || 'Failed to upload CV document';
         setValidationError(errorMsg);
         showToast(errorMsg, 'error');
       }
@@ -278,22 +300,39 @@ const CvManager = ({ resume, onUploadSuccess }) => {
     }
   };
 
+  // Scroll to upload area when clicking Replace CV
+  const handleTriggerReplace = () => {
+    if (dropzoneRef.current) {
+      dropzoneRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.click();
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* 1. Active CV Overview Card */}
       <Card className="border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100 dark:border-gray-800">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
+            <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400 flex-shrink-0">
               <FileText className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h4 className="text-base font-bold text-gray-900 dark:text-white">Active CV Document</h4>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                  <CheckCircle2 className="w-3 h-3" />
-                  Live & Active
-                </span>
+                {isFallback ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800">
+                    <FileCheck className="w-3 h-3" />
+                    Default Active
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Custom CV Published
+                  </span>
+                )}
               </div>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                 Served to portfolio visitors across Hero, Experience, and Interactive Terminal.
@@ -301,12 +340,12 @@ const CvManager = ({ resume, onUploadSuccess }) => {
             </div>
           </div>
 
-          {/* Action Buttons: In-Dashboard Preview and Reliable Download */}
-          <div className="flex items-center gap-2">
+          {/* Action Buttons: In-Dashboard Preview, Reliable Download, and Replace CV */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleOpenPreview}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none focus:outline-none"
               title="Preview active CV in dashboard modal"
             >
               <Eye className="w-3.5 h-3.5" />
@@ -317,11 +356,21 @@ const CvManager = ({ resume, onUploadSuccess }) => {
               type="button"
               onClick={handleDownload}
               disabled={downloading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-xl transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none focus:outline-none disabled:opacity-50"
               title={`Download ${activeFileName}`}
             >
               <Download className="w-3.5 h-3.5" />
               {downloading ? 'Downloading...' : 'Download'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTriggerReplace}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-100 dark:hover:bg-gray-700/80 border border-gray-200 dark:border-gray-700 rounded-xl transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none focus:outline-none"
+              title="Select a replacement CV file"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Replace CV
             </button>
           </div>
         </div>
@@ -363,20 +412,18 @@ const CvManager = ({ resume, onUploadSuccess }) => {
           </div>
         </div>
 
-        {/* Storage Origin Badge */}
-        <div className="mt-4 pt-3 border-t border-gray-100 dark:border-gray-800/80 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+        {/* Distribution Status Footer (clean, no technical storage paths or URLs) */}
+        <div className="mt-4 pt-3 border-t border-gray-100 dark:border-gray-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
           <div className="flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-500" />
+            <ShieldCheck className="w-4 h-4 text-emerald-500 flex-shrink-0" />
             <span>
-              {isFallback ? (
-                <>Storage: <span className="font-semibold text-gray-700 dark:text-gray-300">Local Static Fallback</span> (Vercel CDN)</>
-              ) : (
-                <>Storage: <span className="font-semibold text-emerald-600 dark:text-emerald-400">Cloudinary Raw Storage</span> (Global CDN)</>
-              )}
+              Status: <span className="font-semibold text-gray-700 dark:text-gray-300">
+                {isFallback ? 'Default pre-bundled CV active' : 'Custom CV published to visitors'}
+              </span>
             </span>
           </div>
-          <span className="text-gray-400 dark:text-gray-500 text-[11px] font-mono truncate max-w-[240px] sm:max-w-xs">
-            {activeUrl}
+          <span className="text-gray-400 dark:text-gray-500 text-xs">
+            Synchronized with Hero, Experience & Terminal
           </span>
         </div>
       </Card>
@@ -384,11 +431,12 @@ const CvManager = ({ resume, onUploadSuccess }) => {
       {/* 2. Drag & Drop Upload Interface */}
       <div className="space-y-3">
         <label className="block text-sm font-bold text-gray-900 dark:text-white">
-          Upload New CV Document
+          Upload Replacement CV Document
         </label>
 
         {/* Dropzone Container */}
         <div
+          ref={dropzoneRef}
           role="button"
           tabIndex={0}
           aria-label="Upload PDF CV dropzone. Click or drag a PDF document here."
@@ -403,7 +451,7 @@ const CvManager = ({ resume, onUploadSuccess }) => {
               fileInputRef.current?.click();
             }
           }}
-          className={`relative border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center transition-all cursor-pointer outline-none focus:ring-2 focus:ring-blue-500 ${
+          className={`relative border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             dragActive
               ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/30'
               : 'border-gray-300 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-600 bg-gray-50/50 dark:bg-gray-800/30'
@@ -517,7 +565,7 @@ const CvManager = ({ resume, onUploadSuccess }) => {
 
               <Button
                 type="button"
-                onClick={handleUpload}
+                onClick={handleUploadClick}
                 loading={uploading}
                 icon={Upload}
                 className="text-xs px-4 py-1.5"
@@ -553,12 +601,14 @@ const CvManager = ({ resume, onUploadSuccess }) => {
                     className="text-sm font-bold text-gray-900 dark:text-white truncate"
                     title={activeFileName}
                   >
-                    {activeFileName}
+                    Preview: {activeFileName}
                   </h3>
                   <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                     <span>{activeFileSize}</span>
                     <span>•</span>
-                    <span>{isFallback ? 'Local Fallback' : 'Cloudinary Raw'}</span>
+                    <span>PDF Document</span>
+                    <span>•</span>
+                    <span>{isFallback ? 'System Default' : 'Published Document'}</span>
                   </div>
                 </div>
               </div>
@@ -582,7 +632,7 @@ const CvManager = ({ resume, onUploadSuccess }) => {
                     href={previewBlobUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none focus:outline-none"
                     title="Open in external browser tab"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -594,7 +644,7 @@ const CvManager = ({ resume, onUploadSuccess }) => {
                   type="button"
                   onClick={handleClosePreview}
                   aria-label="Close preview modal"
-                  className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-800 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-800 rounded-xl transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none focus:outline-none"
                   title="Close preview (Esc)"
                 >
                   <X className="w-5 h-5" />
@@ -605,7 +655,7 @@ const CvManager = ({ resume, onUploadSuccess }) => {
             {/* Modal Body */}
             <div className="flex-1 bg-gray-100 dark:bg-gray-950 p-2 sm:p-4 relative overflow-hidden flex items-center justify-center">
               {previewLoading && (
-                <div className="flex flex-col items-center justify-center gap-3 text-gray-500 dark:text-gray-400">
+                <div className="flex flex-col items-center justify-center gap-3 text-gray-500 dark:text-gray-400" role="status">
                   <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
                   <p className="text-sm font-medium">Fetching and preparing document preview...</p>
                 </div>
@@ -653,6 +703,71 @@ const CvManager = ({ resume, onUploadSuccess }) => {
                   className="w-full h-full rounded-xl border border-gray-200 dark:border-gray-800 bg-white"
                 />
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Replacement Confirmation Modal */}
+      {showConfirmModal && selectedFile && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-modal-title"
+          aria-describedby="confirm-modal-desc"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowConfirmModal(false);
+          }}
+        >
+          <div className="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-md p-6 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+
+            <div>
+              <h3 id="confirm-modal-title" className="text-base font-bold text-gray-900 dark:text-white">
+                Confirm CV Replacement
+              </h3>
+              <p id="confirm-modal-desc" className="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
+                You are about to replace your currently active CV with a new document. Portfolio visitors will immediately download this updated file.
+              </p>
+            </div>
+
+            <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700/60 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-gray-500 dark:text-gray-400">Current Active:</span>
+                <span className="font-semibold text-gray-900 dark:text-gray-200 truncate max-w-[200px]" title={activeFileName}>
+                  {activeFileName}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-gray-200 dark:border-gray-700/60 pt-2">
+                <span className="text-blue-600 dark:text-blue-400 font-medium">New Document:</span>
+                <span className="font-semibold text-blue-600 dark:text-blue-400 truncate max-w-[200px]" title={selectedFile.name}>
+                  {selectedFile.name}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowConfirmModal(false)}
+                className="text-xs px-4"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={executeUpload}
+                icon={Upload}
+                className="text-xs px-4 bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                Confirm & Replace
+              </Button>
             </div>
           </div>
         </div>

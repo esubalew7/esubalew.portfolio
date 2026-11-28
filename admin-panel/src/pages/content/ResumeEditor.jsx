@@ -116,13 +116,22 @@ const ResumeEditor = () => {
           />
         </div>
 
-        <FormInput
-          label="Active CV URL"
-          placeholder="e.g. /resume.pdf or https://res.cloudinary.com/..."
-          value={resumeData.url || ''}
-          onChange={(e) => handleFieldChange('url', e.target.value)}
-          helperText="Automatically updated when uploading a new PDF above. Can also be manually adjusted if required."
-        />
+        <div className="pt-2">
+          <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+            Active Linked Document
+          </label>
+          <div className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-800/40 text-xs">
+            <div className="flex items-center gap-2 truncate">
+              <FileText className="w-4 h-4 text-blue-500 flex-shrink-0" />
+              <span className="font-semibold text-gray-900 dark:text-gray-200 truncate">
+                {resumeData.fileName || (resumeData.url?.includes('resume.pdf') ? 'resume.pdf (System Default)' : 'Custom PDF Document')}
+              </span>
+            </div>
+            <span className="text-[11px] text-gray-400 dark:text-gray-500 flex-shrink-0 ml-2">
+              Managed via Upload interface above
+            </span>
+          </div>
+        </div>
       </Card>
     </div>
   );
