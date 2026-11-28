@@ -265,4 +265,73 @@ describe('Admin Dashboard Phase 2 — CV Management & Upload UI Tests', () => {
     assert.equal(callCount, 1, 'Upload triggers only when not in progress');
   });
 
+  // 13. Phase 3.1: Sidebar Navigation Discoverability
+  test('13. Sidebar navigation explicitly includes Resume & CV route and Content overview link', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const sidebarSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/components/dashboard/Sidebar.jsx'),
+      'utf-8'
+    );
+
+    assert.ok(
+      sidebarSource.includes('/dashboard/content/resume'),
+      'Sidebar must contain direct navigation path to /dashboard/content/resume'
+    );
+    assert.ok(
+      sidebarSource.includes('Resume & CV'),
+      'Sidebar must render a clear label for Resume & CV'
+    );
+    assert.ok(
+      sidebarSource.includes("to=\"/dashboard/content\""),
+      'Sidebar Content section header must link to /dashboard/content'
+    );
+  });
+
+  // 14. Phase 3.1: Route Registration in App.jsx
+  test('14. App.jsx registers both dedicated ResumeEditor and all-in-one ContentEditor routes', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const appSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/App.jsx'),
+      'utf-8'
+    );
+
+    assert.ok(
+      appSource.includes('path="content/resume" element={<ResumeEditor />}'),
+      'App.jsx must register content/resume route'
+    );
+    assert.ok(
+      appSource.includes('path="content/editor" element={<ContentEditor />}'),
+      'App.jsx must register content/editor route'
+    );
+    assert.ok(
+      appSource.includes('path="content-editor" element={<ContentEditor />}'),
+      'App.jsx must register content-editor alias route'
+    );
+  });
+
+  // 15. Phase 3.1: HeroEditor and ExperienceEditor Contextual Shortcuts
+  test('15. HeroEditor and ExperienceEditor contain direct links to /dashboard/content/resume', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const heroSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/pages/content/HeroEditor.jsx'),
+      'utf-8'
+    );
+    const expSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/pages/content/ExperienceEditor.jsx'),
+      'utf-8'
+    );
+
+    assert.ok(
+      heroSource.includes('/dashboard/content/resume'),
+      'HeroEditor must contain shortcut link to Resume & CV Manager'
+    );
+    assert.ok(
+      expSource.includes('/dashboard/content/resume'),
+      'ExperienceEditor must contain shortcut link to Resume & CV Manager'
+    );
+  });
+
 });
