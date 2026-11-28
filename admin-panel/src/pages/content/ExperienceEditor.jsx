@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Briefcase,
   Award,
@@ -19,6 +20,7 @@ import {
   Tag,
   ListPlus,
   FileCheck2,
+  FileText,
 } from 'lucide-react';
 import api from '../../utils/api';
 import { useToast } from '../../context/ToastContext';
@@ -1179,6 +1181,19 @@ const ExperienceEditor = () => {
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
               Control the top heading, category eyebrow, and resume button URL that appear over the 3D scene.
             </p>
+          </div>
+
+          <div className="p-3.5 bg-blue-50/70 dark:bg-blue-900/20 border border-blue-200/60 dark:border-blue-800/40 rounded-xl flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-blue-800 dark:text-blue-300">
+              <FileText className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              <span>Looking to upload a new CV PDF document? Manage and synchronize your official resume file in the <strong>Resume & CV Manager</strong>.</span>
+            </div>
+            <Link
+              to="/dashboard/content/resume"
+              className="font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 underline shrink-0 whitespace-nowrap"
+            >
+              Open CV Manager →
+            </Link>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Save,
   ChevronDown,
@@ -275,6 +276,14 @@ const ContentEditor = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 max-w-4xl">
+      <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+        <Link to="/dashboard/content" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors font-medium">
+          Content Management
+        </Link>
+        <span>/</span>
+        <span className="text-gray-900 dark:text-gray-200 font-semibold">All-in-One Content Editor</span>
+      </div>
+
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Content Editor</h1>

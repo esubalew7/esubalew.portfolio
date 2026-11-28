@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { RefreshCw, FileText } from 'lucide-react';
 import { useContentSection } from '../../hooks/useContentSection';
 import SectionHeader from '../../components/ui/SectionHeader';
@@ -65,6 +66,14 @@ const ResumeEditor = () => {
 
   return (
     <div className="space-y-6 max-w-4xl animate-in fade-in duration-300">
+      <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+        <Link to="/dashboard/content" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors font-medium">
+          Content Management
+        </Link>
+        <span>/</span>
+        <span className="text-gray-900 dark:text-gray-200 font-semibold">Resume & CV Manager</span>
+      </div>
+
       <SectionHeader
         title="Resume & CV Management"
         subtitle="Upload your official PDF CV, view active document metadata, and customize visitor call-to-action buttons."

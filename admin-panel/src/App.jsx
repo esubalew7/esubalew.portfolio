@@ -13,6 +13,7 @@ import Analytics from './pages/dashboard/Analytics';
 import Settings from './pages/Settings';
 import Notifications from './pages/Notifications';
 import ContentIndex from './pages/ContentIndex';
+import ContentEditor from './pages/ContentEditor';
 import HeroEditor from './pages/content/HeroEditor';
 import AboutEditor from './pages/content/AboutEditor';
 import SkillsEditor from './pages/content/SkillsEditor';
@@ -57,6 +58,8 @@ const App = () => {
                 <Route path="settings" element={<Settings />} />
                 <Route path="security" element={<Security />} />
                 <Route path="content" element={<ContentIndex />} />
+                <Route path="content/editor" element={<ContentEditor />} />
+                <Route path="content-editor" element={<ContentEditor />} />
                 <Route path="content/hero" element={<HeroEditor />} />
                 <Route path="content/about" element={<AboutEditor />} />
                 <Route path="content/skills" element={<SkillsEditor />} />
