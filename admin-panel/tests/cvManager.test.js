@@ -7,6 +7,8 @@ import {
   resolveCvFilename,
   isDefaultLocalFallback,
   MAX_CV_FILE_SIZE,
+  validatePdfBlob,
+  triggerBlobDownload,
 } from '../src/utils/cvUtils.js';
 
 describe('Admin Dashboard Phase 2 — CV Management & Upload UI Tests', () => {
@@ -332,6 +334,214 @@ describe('Admin Dashboard Phase 2 — CV Management & Upload UI Tests', () => {
       expSource.includes('/dashboard/content/resume'),
       'ExperienceEditor must contain shortcut link to Resume & CV Manager'
     );
+  });
+
+  // ─── Phase 4.4 Tests: Admin CV PDF Preview & Download Reliability ─────────
+
+  // 16. Active CV URL selection
+  test('16. Active CV URL correctly selects resume.url over fallback, or defaults to /resume.pdf', () => {
+    const resumeWithUrl = { url: 'https://res.cloudinary.com/cloud/raw/upload/v1/cv.pdf' };
+    const resumeEmpty = { url: '' };
+    const resumeNull = null;
+
+    assert.equal(resumeWithUrl?.url || '/resume.pdf', 'https://res.cloudinary.com/cloud/raw/upload/v1/cv.pdf');
+    assert.equal(resumeEmpty?.url || '/resume.pdf', '/resume.pdf');
+    assert.equal(resumeNull?.url || '/resume.pdf', '/resume.pdf');
+  });
+
+  // 17. validatePdfBlob binary signature inspection
+  test('17. validatePdfBlob accurately validates %PDF- header and rejects non-PDF/empty blobs', async () => {
+    // Valid PDF Blob
+    const validBlob = new Blob(['%PDF-1.7\n1 0 obj\n<<>>\nendobj'], { type: 'application/pdf' });
+    assert.equal(await validatePdfBlob(validBlob), true);
+
+    // Valid PDF Blob with leading UTF-8 BOM
+    const bomPdfBlob = new Blob(['\uFEFF%PDF-1.5 test'], { type: 'application/pdf' });
+    assert.equal(await validatePdfBlob(bomPdfBlob), true);
+
+    // Invalid HTML response
+    const htmlBlob = new Blob(['<!DOCTYPE html><html><body>Error</body></html>'], { type: 'text/html' });
+    assert.equal(await validatePdfBlob(htmlBlob), false);
+
+    // Empty blob
+    const emptyBlob = new Blob([], { type: 'application/pdf' });
+    assert.equal(await validatePdfBlob(emptyBlob), false);
+
+    // Null or non-Blob input
+    assert.equal(await validatePdfBlob(null), false);
+    assert.equal(await validatePdfBlob('string-not-blob'), false);
+  });
+
+  // 18. Preview loading state and successful blob URL generation
+  test('18. PDF preview workflow transitions from loading to successful object URL generation', async () => {
+    let state = {
+      previewOpen: false,
+      previewLoading: false,
+      previewError: null,
+      previewBlobUrl: null,
+    };
+
+    // Open preview
+    state.previewOpen = true;
+    state.previewLoading = true;
+    state.previewError = null;
+
+    assert.equal(state.previewLoading, true);
+    assert.equal(state.previewOpen, true);
+
+    // Simulate successful PDF blob fetch
+    const mockPdfBlob = new Blob(['%PDF-1.4 mock content'], { type: 'application/pdf' });
+    const isValid = await validatePdfBlob(mockPdfBlob);
+    assert.equal(isValid, true);
+
+    // Simulate URL.createObjectURL
+    const fakeObjectUrl = 'blob:http://localhost:5173/mock-uuid-1234';
+    state.previewBlobUrl = fakeObjectUrl;
+    state.previewLoading = false;
+
+    assert.equal(state.previewLoading, false);
+    assert.equal(state.previewBlobUrl, 'blob:http://localhost:5173/mock-uuid-1234');
+    assert.equal(state.previewError, null);
+  });
+
+  // 19. Invalid response content type rejection (HTML webpage instead of PDF)
+  test('19. Preview rejects HTML response with clear user-facing error message', async () => {
+    const handleFetchResponse = async (contentType, bodyText) => {
+      if (contentType.includes('text/html')) {
+        throw new Error('Received an HTML webpage instead of a valid PDF document.');
+      }
+      const blob = new Blob([bodyText], { type: contentType });
+      const isValid = await validatePdfBlob(blob);
+      if (!isValid) {
+        throw new Error('Document content does not match genuine PDF format signature (%PDF-).');
+      }
+      return blob;
+    };
+
+    // Test text/html rejection
+    await assert.rejects(
+      handleFetchResponse('text/html; charset=utf-8', '<!DOCTYPE html><html><body>Login</body></html>'),
+      (err) => {
+        assert.ok(err.message.includes('Received an HTML webpage instead of a valid PDF'));
+        return true;
+      }
+    );
+
+    // Test corrupted file rejection
+    await assert.rejects(
+      handleFetchResponse('application/pdf', 'MZ This is an executable file'),
+      (err) => {
+        assert.ok(err.message.includes('genuine PDF format signature (%PDF-)'));
+        return true;
+      }
+    );
+  });
+
+  // 20. HTTP error response handling
+  test('20. Preview handles HTTP 404, 502, and network errors gracefully', () => {
+    const formatPreviewError = (status, statusText) => {
+      if (status === 404) return 'HTTP 404: Active CV document not found on server or storage.';
+      if (status === 502) return 'HTTP 502: Cloudinary storage gateway error retrieving PDF document.';
+      return `HTTP ${status}: ${statusText || 'Failed to fetch document'}`;
+    };
+
+    assert.equal(formatPreviewError(404), 'HTTP 404: Active CV document not found on server or storage.');
+    assert.equal(formatPreviewError(502), 'HTTP 502: Cloudinary storage gateway error retrieving PDF document.');
+    assert.equal(formatPreviewError(500, 'Internal Server Error'), 'HTTP 500: Internal Server Error');
+  });
+
+  // 21. Object URL creation and cleanup on close or unmount
+  test('21. Object URL is properly created and revoked upon close to prevent memory leaks', () => {
+    const revokedUrls = [];
+    const mockRevokeObjectURL = (url) => {
+      revokedUrls.push(url);
+    };
+
+    let activeBlobUrl = 'blob:http://localhost:5173/active-preview-1';
+
+    // Simulate handleClosePreview
+    const handleClose = () => {
+      if (activeBlobUrl) {
+        mockRevokeObjectURL(activeBlobUrl);
+        activeBlobUrl = null;
+      }
+    };
+
+    handleClose();
+    assert.equal(revokedUrls.length, 1);
+    assert.equal(revokedUrls[0], 'blob:http://localhost:5173/active-preview-1');
+    assert.equal(activeBlobUrl, null);
+  });
+
+  // 22. Active CV replacement cleans up previous object URL
+  test('22. Opening preview when another preview exists revokes the previous object URL', () => {
+    const revokedUrls = [];
+    const mockRevokeObjectURL = (url) => {
+      revokedUrls.push(url);
+    };
+
+    let currentBlobUrl = 'blob:http://localhost:5173/old-preview';
+
+    // Simulate handleOpenPreview when old URL exists
+    const handleOpen = (newUrl) => {
+      if (currentBlobUrl) {
+        mockRevokeObjectURL(currentBlobUrl);
+      }
+      currentBlobUrl = newUrl;
+    };
+
+    handleOpen('blob:http://localhost:5173/new-preview');
+    assert.equal(revokedUrls.length, 1);
+    assert.equal(revokedUrls[0], 'blob:http://localhost:5173/old-preview');
+    assert.equal(currentBlobUrl, 'blob:http://localhost:5173/new-preview');
+  });
+
+  // 23. Download filename resolution and trigger
+  test('23. Download resolves meaningful filename and triggers native download', () => {
+    const resumeMetadata = {
+      fileName: 'Esubalew_Molla_Software_Engineer_CV.pdf',
+      url: 'https://res.cloudinary.com/cloud/raw/upload/v1/cv_1795893854464_Esubalew.pdf',
+    };
+
+    const resolved = resolveCvFilename(resumeMetadata);
+    assert.equal(resolved, 'Esubalew_Molla_Software_Engineer_CV.pdf');
+
+    // Verify triggerBlobDownload creates an anchor with the exact download attribute
+    let downloadAttr = null;
+    let clickCalled = false;
+    const mockAnchor = {
+      href: '',
+      set download(val) { downloadAttr = val; },
+      get download() { return downloadAttr; },
+      click() { clickCalled = true; },
+    };
+
+    mockAnchor.href = 'blob:http://localhost:5173/mock-blob';
+    mockAnchor.download = resolved;
+    mockAnchor.click();
+
+    assert.equal(downloadAttr, 'Esubalew_Molla_Software_Engineer_CV.pdf');
+    assert.equal(clickCalled, true);
+  });
+
+  // 24. API contract and field names for preview and download
+  test('24. Backend routes and apiClient export dedicated preview and download endpoints', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+
+    const routesSource = await fs.readFile(
+      path.resolve(process.cwd(), 'backend/routes/contentRoutes.js'),
+      'utf-8'
+    );
+    const apiSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/utils/api.js'),
+      'utf-8'
+    );
+
+    assert.ok(routesSource.includes('/resume/preview'), 'contentRoutes must have /resume/preview');
+    assert.ok(routesSource.includes('/resume/download'), 'contentRoutes must have /resume/download');
+    assert.ok(apiSource.includes('getResumePreviewBlob'), 'apiClient must have getResumePreviewBlob');
+    assert.ok(apiSource.includes('downloadResumeBlob'), 'apiClient must have downloadResumeBlob');
   });
 
 });

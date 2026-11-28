@@ -8,6 +8,8 @@ import {
   getSocialLinks,
   updateSocialLinks,
   uploadResumeDocument,
+  previewResumeDocument,
+  downloadResumeDocument,
 } from "../controllers/contentController.js";
 
 const router = express.Router();
@@ -18,8 +20,10 @@ router.get("/", getContent);
 
 router.put("/", protect, updateContent);
 
-// Authenticated administrator route for CV document PDF upload and multi-field synchronization
+// Authenticated administrator routes for CV document PDF management: upload, inline preview, and download
 router.post("/resume", protect, adminOnly, uploadCvDocument, uploadResumeDocument);
+router.get("/resume/preview", protect, adminOnly, previewResumeDocument);
+router.get("/resume/download", protect, adminOnly, downloadResumeDocument);
 
 router.get("/social-links", getSocialLinks);
 

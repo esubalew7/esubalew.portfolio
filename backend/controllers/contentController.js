@@ -1,5 +1,9 @@
 import PortfolioContent from "../models/PortfolioContent.js";
 import jwt from "jsonwebtoken";
+import fs from "fs";
+import path from "path";
+import https from "https";
+import http from "http";
 import { emitContentSectionUpdated } from "../socket/emitters.js";
 import { createNotification } from "../services/notificationService.js";
 import { propagateHeroToDependents } from "../services/contentPropagationService.js";
@@ -1084,5 +1088,110 @@ export const uploadResumeDocument = async (req, res) => {
       message: "Unexpected server error during CV upload",
       error: error.message,
     });
+  }
+};
+
+/**
+ * Streams the active CV PDF for inline preview in the Admin Dashboard.
+ * Protected: requires administrator credentials (protect, adminOnly).
+ * Safe from SSRF: only retrieves active document from MongoDB or verified local repository asset.
+ */
+export const previewResumeDocument = async (req, res) => {
+  return streamActiveCvDocument(req, res, 'inline');
+};
+
+/**
+ * Streams the active CV PDF as a native attachment for reliable download.
+ * Protected: requires administrator credentials (protect, adminOnly).
+ */
+export const downloadResumeDocument = async (req, res) => {
+  return streamActiveCvDocument(req, res, 'attachment');
+};
+
+const streamActiveCvDocument = async (req, res, dispositionType = 'inline') => {
+  try {
+    let content = await PortfolioContent.findOne();
+    if (!content) {
+      content = getDefaultContent();
+    }
+
+    const activeUrl = content.resume?.url || content.experience?.resumeUrl || '/resume.pdf';
+    const originalName = content.resume?.fileName || 'Esubalew_Molla_Resume.pdf';
+    const safeFilename = path.basename(originalName).replace(/[^a-zA-Z0-9_.-]/g, '_');
+
+    // Case 1: Local / Fallback static PDF
+    if (!activeUrl || activeUrl === '/resume.pdf' || activeUrl.startsWith('/')) {
+      const candidates = [
+        path.resolve(process.cwd(), 'admin-panel/public/resume.pdf'),
+        path.resolve(process.cwd(), 'frontend/public/resume.pdf'),
+        path.resolve(process.cwd(), '../frontend/public/resume.pdf'),
+        path.resolve(process.cwd(), 'public/resume.pdf'),
+      ];
+      let filePath = null;
+      for (const c of candidates) {
+        if (fs.existsSync(c)) {
+          filePath = c;
+          break;
+        }
+      }
+
+      if (!filePath) {
+        return res.status(404).json({
+          success: false,
+          message: 'Default resume document not found on server.',
+        });
+      }
+
+      const stat = fs.statSync(filePath);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Length', stat.size);
+      res.setHeader('Content-Disposition', `${dispositionType}; filename="${safeFilename}"`);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
+    // Case 2: Cloudinary or remote HTTPS PDF
+    if (activeUrl.startsWith('http://') || activeUrl.startsWith('https://')) {
+      const client = activeUrl.startsWith('https://') ? https : http;
+
+      const request = client.get(activeUrl, (cloudRes) => {
+        if (cloudRes.statusCode >= 400) {
+          return res.status(502).json({
+            success: false,
+            message: `Storage provider returned HTTP ${cloudRes.statusCode} when retrieving CV document.`,
+          });
+        }
+
+        res.setHeader('Content-Type', 'application/pdf');
+        if (cloudRes.headers['content-length']) {
+          res.setHeader('Content-Length', cloudRes.headers['content-length']);
+        }
+        res.setHeader('Content-Disposition', `${dispositionType}; filename="${safeFilename}"`);
+        res.setHeader('Cache-Control', 'private, no-cache');
+        cloudRes.pipe(res);
+      });
+
+      request.on('error', (err) => {
+        if (!res.headersSent) {
+          res.status(502).json({
+            success: false,
+            message: `Failed to stream CV document from storage: ${err.message}`,
+          });
+        }
+      });
+      return;
+    }
+
+    return res.status(400).json({
+      success: false,
+      message: 'Active CV URL is invalid or unsupported.',
+    });
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        message: `Failed to retrieve CV document: ${error.message}`,
+      });
+    }
   }
 };

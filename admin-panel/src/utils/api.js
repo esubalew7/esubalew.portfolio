@@ -86,6 +86,16 @@ const apiClient = {
       },
     }).then((res) => res.data);
   },
+  getResumePreviewBlob: () => {
+    return api.get('/api/content/resume/preview', {
+      responseType: 'blob',
+    }).then((res) => res.data);
+  },
+  downloadResumeBlob: () => {
+    return api.get('/api/content/resume/download', {
+      responseType: 'blob',
+    }).then((res) => res.data);
+  },
 };
 
 export default apiClient;

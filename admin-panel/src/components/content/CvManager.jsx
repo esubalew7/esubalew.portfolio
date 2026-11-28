@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   FileText,
   Upload,
@@ -12,6 +12,7 @@ import {
   Clock,
   HardDrive,
   ShieldCheck,
+  Eye,
 } from 'lucide-react';
 import Button from '../ui/Button';
 import Card from '../ui/Card';
@@ -23,6 +24,8 @@ import {
   formatCvUploadDate,
   resolveCvFilename,
   isDefaultLocalFallback,
+  validatePdfBlob,
+  triggerBlobDownload,
 } from '../../utils/cvUtils';
 
 /**
@@ -39,6 +42,14 @@ const CvManager = ({ resume, onUploadSuccess }) => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [dragActive, setDragActive] = useState(false);
 
+  // In-dashboard PDF Preview & Download state
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState(null);
+  const [previewBlobUrl, setPreviewBlobUrl] = useState(null);
+  const [previewBlob, setPreviewBlob] = useState(null);
+  const [downloading, setDownloading] = useState(false);
+
   const fileInputRef = useRef(null);
 
   // Active CV metadata resolution
@@ -47,6 +58,122 @@ const CvManager = ({ resume, onUploadSuccess }) => {
   const activeFileName = resolveCvFilename(resume);
   const activeFileSize = formatCvFileSize(resume?.fileSize);
   const activeUploadDate = formatCvUploadDate(resume?.updatedAt);
+
+  // Revoke object URL on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (previewBlobUrl) {
+        URL.revokeObjectURL(previewBlobUrl);
+      }
+    };
+  }, [previewBlobUrl]);
+
+  // Accessibility: close preview modal when Escape key is pressed
+  useEffect(() => {
+    if (!previewOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleClosePreview();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewOpen]);
+
+  const handleClosePreview = useCallback(() => {
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl);
+    }
+    setPreviewBlobUrl(null);
+    setPreviewBlob(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
+    setPreviewOpen(false);
+  }, [previewBlobUrl]);
+
+  const handleOpenPreview = useCallback(async () => {
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    setPreviewError(null);
+
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl);
+      setPreviewBlobUrl(null);
+      setPreviewBlob(null);
+    }
+
+    try {
+      let blob = null;
+
+      // Strategy 1: Primary authenticated backend streaming proxy
+      try {
+        blob = await api.getResumePreviewBlob();
+      } catch (proxyErr) {
+        console.warn('Backend preview proxy unavailable, attempting direct fetch:', proxyErr.message);
+        // Strategy 2: Direct URL fetch
+        const res = await fetch(activeUrl);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}: ${res.statusText || 'Failed to fetch document'}`);
+        }
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/html')) {
+          throw new Error('Received an HTML webpage instead of a valid PDF document.');
+        }
+        blob = await res.blob();
+      }
+
+      if (!blob || blob.size === 0) {
+        throw new Error('The retrieved document is empty (0 bytes).');
+      }
+
+      // Verify binary signature (%PDF-)
+      const isValid = await validatePdfBlob(blob);
+      if (!isValid) {
+        throw new Error('Document content does not match genuine PDF format signature (%PDF-).');
+      }
+
+      const objectUrl = URL.createObjectURL(blob);
+      setPreviewBlob(blob);
+      setPreviewBlobUrl(objectUrl);
+    } catch (err) {
+      setPreviewError(err.message || 'Failed to load PDF preview.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, [activeUrl, previewBlobUrl]);
+
+  const handleDownload = useCallback(async () => {
+    try {
+      setDownloading(true);
+      if (previewBlob) {
+        triggerBlobDownload(previewBlob, activeFileName);
+        return;
+      }
+
+      let blob = null;
+      try {
+        blob = await api.downloadResumeBlob();
+      } catch {
+        const res = await fetch(activeUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/html')) {
+          throw new Error('Downloaded content is HTML, not a PDF document.');
+        }
+        blob = await res.blob();
+      }
+
+      if (!blob || blob.size === 0) {
+        throw new Error('Downloaded document is empty.');
+      }
+
+      triggerBlobDownload(blob, activeFileName);
+    } catch (err) {
+      showToast('Download failed: ' + (err.message || 'Unknown error'), 'error');
+    } finally {
+      setDownloading(false);
+    }
+  }, [previewBlob, activeFileName, activeUrl, showToast]);
 
   // Handle file selection and client-side validation
   const handleSelectFile = (file) => {
@@ -174,30 +301,28 @@ const CvManager = ({ resume, onUploadSuccess }) => {
             </div>
           </div>
 
-          {/* Action Links: Preview and Download */}
+          {/* Action Buttons: In-Dashboard Preview and Reliable Download */}
           <div className="flex items-center gap-2">
-            <a
-              href={activeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={handleOpenPreview}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              title="Open current PDF in a new browser tab"
+              title="Preview active CV in dashboard modal"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
+              <Eye className="w-3.5 h-3.5" />
               Preview CV
-            </a>
+            </button>
 
-            <a
-              href={activeUrl}
-              download={activeFileName}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              title="Download current CV file"
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none disabled:opacity-50"
+              title={`Download ${activeFileName}`}
             >
               <Download className="w-3.5 h-3.5" />
-              Download
-            </a>
+              {downloading ? 'Downloading...' : 'Download'}
+            </button>
           </div>
         </div>
 
@@ -403,6 +528,135 @@ const CvManager = ({ resume, onUploadSuccess }) => {
           </div>
         )}
       </div>
+
+      {/* 3. In-Dashboard PDF Preview Modal */}
+      {previewOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cv-preview-modal-title"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) handleClosePreview();
+          }}
+        >
+          <div className="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-4xl h-[88vh] flex flex-col shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-200 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-900/80">
+              <div className="flex items-center gap-3 truncate">
+                <div className="w-9 h-9 rounded-xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center flex-shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div className="truncate">
+                  <h3
+                    id="cv-preview-modal-title"
+                    className="text-sm font-bold text-gray-900 dark:text-white truncate"
+                    title={activeFileName}
+                  >
+                    {activeFileName}
+                  </h3>
+                  <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    <span>{activeFileSize}</span>
+                    <span>•</span>
+                    <span>{isFallback ? 'Local Fallback' : 'Cloudinary Raw'}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal Actions */}
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleDownload}
+                  disabled={downloading}
+                  icon={Download}
+                  className="text-xs py-1.5 px-3"
+                >
+                  {downloading ? 'Downloading...' : 'Download'}
+                </Button>
+
+                {previewBlobUrl && (
+                  <a
+                    href={previewBlobUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    title="Open in external browser tab"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Open in Tab
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleClosePreview}
+                  aria-label="Close preview modal"
+                  className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-800 rounded-xl transition-colors focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  title="Close preview (Esc)"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 bg-gray-100 dark:bg-gray-950 p-2 sm:p-4 relative overflow-hidden flex items-center justify-center">
+              {previewLoading && (
+                <div className="flex flex-col items-center justify-center gap-3 text-gray-500 dark:text-gray-400">
+                  <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
+                  <p className="text-sm font-medium">Fetching and preparing document preview...</p>
+                </div>
+              )}
+
+              {!previewLoading && previewError && (
+                <div className="max-w-md w-full p-6 rounded-2xl bg-white dark:bg-gray-900 border border-red-200 dark:border-red-900/50 shadow-lg text-center space-y-4">
+                  <div className="w-12 h-12 rounded-2xl bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-bold text-gray-900 dark:text-white">
+                      Unable to Load Preview
+                    </h4>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                      {previewError}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-center gap-3 pt-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleOpenPreview}
+                      icon={RefreshCw}
+                    >
+                      Retry
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleDownload}
+                      icon={Download}
+                    >
+                      Direct Download
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {!previewLoading && !previewError && previewBlobUrl && (
+                <iframe
+                  src={previewBlobUrl}
+                  title={`Preview of ${activeFileName}`}
+                  className="w-full h-full rounded-xl border border-gray-200 dark:border-gray-800 bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

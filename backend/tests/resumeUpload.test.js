@@ -13,6 +13,8 @@ import {
   uploadResumeDocument,
   updateContent,
   getDefaultContent,
+  previewResumeDocument,
+  downloadResumeDocument,
 } from '../controllers/contentController.js';
 import PortfolioContent from '../models/PortfolioContent.js';
 
@@ -29,6 +31,9 @@ const createMockRes = () => {
     json(data) {
       this.body = data;
       return this;
+    },
+    setHeader(key, val) {
+      this.headers[key.toLowerCase()] = val;
     },
   };
   return res;
@@ -817,6 +822,85 @@ describe('CV Management Phase 1 - Architecture & Security Verification', () => {
       PortfolioContent.findOneAndUpdate = originalFindOneAndUpdate;
       cloudinary.uploader.upload_stream = originalUploadStream;
     }
+  });
+
+  // 21. Authenticated CV PDF Preview streaming (inline Content-Disposition)
+  test('21. previewResumeDocument streams active local or storage document with inline Content-Disposition', async () => {
+    const originalFindOne = PortfolioContent.findOne;
+    PortfolioContent.findOne = async () => ({
+      resume: {
+        url: '/resume.pdf',
+        fileName: 'Esubalew_Molla_Resume.pdf',
+      },
+    });
+
+    const req = { user: { role: 'admin' } };
+    const res = createMockRes();
+
+    // Mock pipe to complete response
+    let piped = false;
+    res.pipe = () => {};
+    res.on = () => {};
+    res.once = () => {};
+    res.emit = () => {};
+    res.write = () => true;
+    res.end = () => {};
+
+    try {
+      await previewResumeDocument(req, res);
+
+      assert.equal(res.headers['content-type'], 'application/pdf');
+      assert.ok(res.headers['content-disposition'].includes('inline'));
+      assert.ok(res.headers['content-disposition'].includes('Esubalew_Molla_Resume.pdf'));
+    } finally {
+      PortfolioContent.findOne = originalFindOne;
+    }
+  });
+
+  // 22. Authenticated CV PDF Download streaming (attachment Content-Disposition)
+  test('22. downloadResumeDocument streams active document with attachment Content-Disposition', async () => {
+    const originalFindOne = PortfolioContent.findOne;
+    PortfolioContent.findOne = async () => ({
+      resume: {
+        url: '/resume.pdf',
+        fileName: 'Esubalew_Molla_Resume.pdf',
+      },
+    });
+
+    const req = { user: { role: 'admin' } };
+    const res = createMockRes();
+    res.write = () => true;
+    res.end = () => {};
+
+    try {
+      await downloadResumeDocument(req, res);
+
+      assert.equal(res.headers['content-type'], 'application/pdf');
+      assert.ok(res.headers['content-disposition'].includes('attachment'));
+      assert.ok(res.headers['content-disposition'].includes('Esubalew_Molla_Resume.pdf'));
+    } finally {
+      PortfolioContent.findOne = originalFindOne;
+    }
+  });
+
+  // 23. Route protection and admin-only authorization verification
+  test('23. Routes for /resume/preview and /resume/download are protected with protect and adminOnly', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+
+    const routesSource = await fs.readFile(
+      path.resolve(process.cwd(), 'backend/routes/contentRoutes.js'),
+      'utf-8'
+    );
+
+    assert.ok(
+      routesSource.includes('router.get("/resume/preview", protect, adminOnly, previewResumeDocument);'),
+      '/resume/preview must be guarded with protect and adminOnly'
+    );
+    assert.ok(
+      routesSource.includes('router.get("/resume/download", protect, adminOnly, downloadResumeDocument);'),
+      '/resume/download must be guarded with protect and adminOnly'
+    );
   });
 
 });

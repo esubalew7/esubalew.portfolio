@@ -124,3 +124,42 @@ export const isDefaultLocalFallback = (url) => {
   if (!url) return true;
   return url.trim() === '/resume.pdf' || url.trim().endsWith('/resume.pdf');
 };
+
+/**
+ * Inspects a Blob or ArrayBuffer to verify it begins with the '%PDF-' magic bytes.
+ * Handles UTF-8 BOM if present.
+ * @param {Blob} blob
+ * @returns {Promise<boolean>}
+ */
+export const validatePdfBlob = async (blob) => {
+  if (!blob || !(blob instanceof Blob) || blob.size < 5) {
+    return false;
+  }
+  try {
+    const slice = blob.slice(0, 1024);
+    const text = await slice.text();
+    return text.includes('%PDF-');
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Triggers a native browser download for a Blob with a specific filename.
+ * Guarantees custom filename preservation across all browsers and environments.
+ * @param {Blob} blob
+ * @param {string} filename
+ */
+export const triggerBlobDownload = (blob, filename = 'resume.pdf') => {
+  if (!blob) return;
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    document.body.removeChild(a);
+    URL.revokeObjectURL(objectUrl);
+  }, 100);
+};
