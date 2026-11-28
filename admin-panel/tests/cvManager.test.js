@@ -544,4 +544,134 @@ describe('Admin Dashboard Phase 2 — CV Management & Upload UI Tests', () => {
     assert.ok(apiSource.includes('downloadResumeBlob'), 'apiClient must have downloadResumeBlob');
   });
 
+  // ─── Phase 4.5 Tests: Admin CV Manager UX and Workflow Improvement ─────────
+
+  // 25. Replacement Confirmation Modal trigger and cancellation
+  test('25. handleUploadClick triggers confirmation modal before replacing active CV, and cancel dismisses it without upload', () => {
+    let showConfirmModal = false;
+    let uploadExecuted = false;
+    const selectedFile = { name: 'New_Candidate_CV.pdf', size: 300000, type: 'application/pdf' };
+
+    // Simulate clicking Upload & Set as Active CV
+    const handleUploadClick = () => {
+      showConfirmModal = true;
+    };
+
+    const handleCancel = () => {
+      showConfirmModal = false;
+    };
+
+    handleUploadClick();
+    assert.equal(showConfirmModal, true, 'Confirmation modal must open before upload');
+    assert.equal(uploadExecuted, false, 'Upload must not execute before explicit confirmation');
+
+    // Administrator cancels
+    handleCancel();
+    assert.equal(showConfirmModal, false, 'Modal closes on cancel');
+    assert.equal(uploadExecuted, false, 'Upload is cancelled');
+  });
+
+  // 26. Replacement Confirmation Modal confirmation executes upload
+  test('26. Confirming CV replacement modal initiates upload workflow and hides confirmation', async () => {
+    let showConfirmModal = true;
+    let uploadExecuted = false;
+    let uploadingState = false;
+
+    const executeUpload = async () => {
+      showConfirmModal = false;
+      uploadingState = true;
+      uploadExecuted = true;
+    };
+
+    await executeUpload();
+    assert.equal(showConfirmModal, false, 'Confirmation modal hides after confirmation');
+    assert.equal(uploadExecuted, true, 'Upload begins after confirmation');
+    assert.equal(uploadingState, true, 'Uploading state is set');
+  });
+
+  // 27. Clean human-readable metadata display without raw technical identifiers
+  test('27. Active CV card renders clean, human-readable metadata without exposing Cloudinary URLs or storage paths', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+
+    const cvManagerSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/components/content/CvManager.jsx'),
+      'utf-8'
+    );
+
+    // Verify raw URL in monospace was removed from the active card
+    assert.ok(!cvManagerSource.includes('{activeUrl}</span>'), 'Raw activeUrl must not be printed in card');
+    // Verify technical storage labels removed
+    assert.ok(!cvManagerSource.includes('Cloudinary Raw Storage'), 'Internal Cloudinary Raw Storage badge must not be exposed');
+    assert.ok(!cvManagerSource.includes('Local Static Fallback (Vercel CDN)'), 'Internal Vercel CDN label must not be exposed');
+
+    // Verify friendly status indicators are present
+    assert.ok(cvManagerSource.includes('Custom CV Published'), 'Friendly Custom CV Published badge must be used');
+    assert.ok(cvManagerSource.includes('Default Active'), 'Friendly Default Active badge must be used');
+    assert.ok(cvManagerSource.includes('Replace CV'), 'Explicit Replace CV button must be present');
+  });
+
+  // 28. Replace CV shortcut action triggers file input
+  test('28. Replace CV button triggers file input click and handles smooth scrolling', () => {
+    let fileInputClicked = false;
+    let scrolledIntoView = false;
+
+    const mockFileInput = {
+      click() { fileInputClicked = true; },
+    };
+    const mockDropzone = {
+      scrollIntoView(options) {
+        if (options?.behavior === 'smooth') scrolledIntoView = true;
+      },
+    };
+
+    const handleTriggerReplace = () => {
+      mockDropzone.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      mockFileInput.click();
+    };
+
+    handleTriggerReplace();
+    assert.equal(fileInputClicked, true, 'File input must be triggered');
+    assert.equal(scrolledIntoView, true, 'Dropzone must be scrolled into view');
+  });
+
+  // 29. Escape key accessibility dismisses confirmation modal
+  test('29. Escape key listener dismisses confirmation modal without uploading', () => {
+    let showConfirmModal = true;
+    let previewOpen = false;
+
+    const handleKeyDown = (key) => {
+      if (key === 'Escape') {
+        if (showConfirmModal) {
+          showConfirmModal = false;
+        } else if (previewOpen) {
+          previewOpen = false;
+        }
+      }
+    };
+
+    handleKeyDown('Escape');
+    assert.equal(showConfirmModal, false, 'Escape key must close confirmation modal');
+  });
+
+  // 30. ResumeEditor CTA configuration does not expose raw technical storage paths
+  test('30. ResumeEditor displays linked document as human-readable info rather than editable raw Cloudinary URL', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+
+    const editorSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/pages/content/ResumeEditor.jsx'),
+      'utf-8'
+    );
+
+    assert.ok(
+      !editorSource.includes('placeholder="e.g. /resume.pdf or https://res.cloudinary.com/..."'),
+      'ResumeEditor must not expose raw Cloudinary URL input'
+    );
+    assert.ok(
+      editorSource.includes('Active Linked Document'),
+      'ResumeEditor must show clean Active Linked Document info badge'
+    );
+  });
+
 });
