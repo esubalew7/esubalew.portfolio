@@ -216,11 +216,17 @@ export default function CircuitCanvas({ isDarkMode = true }) {
     const DPR = isMobileDevice ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
 
     // ── Renderer ──
-    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
-    renderer.setPixelRatio(DPR);
-    renderer.setSize(W, H);
-    renderer.setClearColor(isDarkRef.current ? BG_DARK : BG_LIGHT, 1);
-    el.appendChild(renderer.domElement);
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+      renderer.setPixelRatio(DPR);
+      renderer.setSize(W, H);
+      renderer.setClearColor(isDarkRef.current ? BG_DARK : BG_LIGHT, 1);
+      el.appendChild(renderer.domElement);
+    } catch (err) {
+      console.warn('[CircuitCanvas] WebGL context creation failed, falling back gracefully:', err);
+      return;
+    }
 
     // ── Scene & Camera ──
     const scene  = new THREE.Scene();
@@ -320,9 +326,11 @@ export default function CircuitCanvas({ isDarkMode = true }) {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      io.disconnect();
-      renderer.dispose();
-      if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement);
+      if (io) io.disconnect();
+      if (renderer) {
+        renderer.dispose();
+        if (el && el.contains(renderer.domElement)) el.removeChild(renderer.domElement);
+      }
     };
   }, [reducedMotion]);
 
