@@ -6,7 +6,7 @@ const rawSocketUrl =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.MODE === 'development'
     ? 'http://127.0.0.1:5000'
-    : 'https://portfolio-backend-gxhv.onrender.com');
+    : 'https://esubalew-portfolio-backend.onrender.com');
 
 const SOCKET_URL = rawSocketUrl.trim().replace(/\/$/, '');
 
