@@ -26,6 +26,7 @@ import {
   isDefaultLocalFallback,
   validatePdfBlob,
   triggerBlobDownload,
+  formatCvPreviewError,
 } from '../../utils/cvUtils';
 
 /**
@@ -118,24 +119,8 @@ const CvManager = ({ resume, onUploadSuccess }) => {
     }
 
     try {
-      let blob = null;
-
-      // Strategy 1: Primary authenticated backend streaming proxy
-      try {
-        blob = await api.getResumePreviewBlob();
-      } catch (proxyErr) {
-        console.warn('Backend preview proxy unavailable, attempting direct fetch:', proxyErr.message);
-        // Strategy 2: Direct URL fetch
-        const res = await fetch(activeUrl);
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${res.statusText || 'Failed to fetch document'}`);
-        }
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/html')) {
-          throw new Error('Received an HTML webpage instead of a valid PDF document.');
-        }
-        blob = await res.blob();
-      }
+      // Authenticated backend streaming endpoint (no unauthenticated fallback)
+      const blob = await api.getResumePreviewBlob();
 
       if (!blob || blob.size === 0) {
         throw new Error('The retrieved document is empty (0 bytes).');
@@ -151,11 +136,11 @@ const CvManager = ({ resume, onUploadSuccess }) => {
       setPreviewBlob(blob);
       setPreviewBlobUrl(objectUrl);
     } catch (err) {
-      setPreviewError(err.message || 'Failed to load PDF preview.');
+      setPreviewError(formatCvPreviewError(err));
     } finally {
       setPreviewLoading(false);
     }
-  }, [activeUrl, previewBlobUrl]);
+  }, [previewBlobUrl]);
 
   const handleDownload = useCallback(async () => {
     try {

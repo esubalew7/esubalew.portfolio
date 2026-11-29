@@ -86,15 +86,71 @@ const apiClient = {
       },
     }).then((res) => res.data);
   },
-  getResumePreviewBlob: () => {
-    return api.get('/api/content/resume/preview', {
-      responseType: 'blob',
-    }).then((res) => res.data);
+  getResumePreviewBlob: async () => {
+    try {
+      const res = await api.get('/api/content/resume/preview', {
+        responseType: 'blob',
+      });
+      return res.data;
+    } catch (error) {
+      const data = error.response?.data;
+      if (data && typeof data === 'object' && typeof data.text === 'function') {
+        try {
+          const text = await data.text();
+          if (text) {
+            try {
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') {
+                error.response.data = parsed;
+                if (parsed.message) {
+                  error.message = parsed.message;
+                }
+              }
+            } catch {
+              if (text.length < 200 && !text.includes('<html')) {
+                error.message = text;
+              }
+            }
+          }
+        } catch {
+          // Ignore Blob read errors
+        }
+      }
+      throw error;
+    }
   },
-  downloadResumeBlob: () => {
-    return api.get('/api/content/resume/download', {
-      responseType: 'blob',
-    }).then((res) => res.data);
+  downloadResumeBlob: async () => {
+    try {
+      const res = await api.get('/api/content/resume/download', {
+        responseType: 'blob',
+      });
+      return res.data;
+    } catch (error) {
+      const data = error.response?.data;
+      if (data && typeof data === 'object' && typeof data.text === 'function') {
+        try {
+          const text = await data.text();
+          if (text) {
+            try {
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') {
+                error.response.data = parsed;
+                if (parsed.message) {
+                  error.message = parsed.message;
+                }
+              }
+            } catch {
+              if (text.length < 200 && !text.includes('<html')) {
+                error.message = text;
+              }
+            }
+          }
+        } catch {
+          // Ignore Blob read errors
+        }
+      }
+      throw error;
+    }
   },
 };
 

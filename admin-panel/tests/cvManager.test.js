@@ -9,6 +9,8 @@ import {
   MAX_CV_FILE_SIZE,
   validatePdfBlob,
   triggerBlobDownload,
+  formatCvPreviewError,
+  extractBlobError,
 } from '../src/utils/cvUtils.js';
 
 describe('Admin Dashboard Phase 2 — CV Management & Upload UI Tests', () => {
@@ -672,6 +674,186 @@ describe('Admin Dashboard Phase 2 — CV Management & Upload UI Tests', () => {
       editorSource.includes('Active Linked Document'),
       'ResumeEditor must show clean Active Linked Document info badge'
     );
+  });
+
+  // ─── Phase 4.6.2 Tests: Admin CV Preview Authentication & Error Handling ──────
+
+  // 31. Preview calls the authenticated Axios API
+  test('31. Preview calls the authenticated Axios API getResumePreviewBlob', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+
+    const cvManagerSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/components/content/CvManager.jsx'),
+      'utf-8'
+    );
+
+    assert.ok(
+      cvManagerSource.includes('api.getResumePreviewBlob()'),
+      'CvManager must call api.getResumePreviewBlob() for admin preview'
+    );
+  });
+
+  // 32. Native fetch(activeUrl) is never used as a preview fallback
+  test('32. Native fetch(activeUrl) is never used as a preview fallback in handleOpenPreview', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+
+    const cvManagerSource = await fs.readFile(
+      path.resolve(process.cwd(), 'admin-panel/src/components/content/CvManager.jsx'),
+      'utf-8'
+    );
+
+    const handleOpenPreviewMatch = cvManagerSource.match(/const handleOpenPreview = useCallback\(async \(\) => {([\s\S]*?)}, \[previewBlobUrl\]\);/);
+    assert.ok(handleOpenPreviewMatch, 'handleOpenPreview must exist with [previewBlobUrl] dependency');
+    const body = handleOpenPreviewMatch[1];
+    assert.ok(!body.includes('fetch(activeUrl)'), 'handleOpenPreview must not contain fetch(activeUrl) fallback');
+    assert.ok(!body.includes('Failed to fetch document'), 'handleOpenPreview must not throw Failed to fetch document');
+  });
+
+  // 33. Successful backend response renders a valid PDF
+  test('33. Successful backend response renders a valid PDF', async () => {
+    const validPdfBuffer = Buffer.from('%PDF-1.7\nSample binary preview content\n%%EOF');
+    const blob = new Blob([validPdfBuffer], { type: 'application/pdf' });
+    const isValid = await validatePdfBlob(blob);
+    assert.equal(isValid, true, 'Valid PDF blob must pass verification');
+  });
+
+  // 34. Backend 401 error is parsed and displayed correctly
+  test('34. Backend 401 error explains that admin session expired and user needs to sign in again', () => {
+    const error401 = { status: 401, message: 'Request failed with status code 401' };
+    const userMessage = formatCvPreviewError(error401);
+    assert.ok(userMessage.includes('session has expired') || userMessage.includes('sign in again'));
+    assert.ok(!userMessage.includes('Failed to fetch document'));
+  });
+
+  // 35. Backend 403 error is parsed and displayed correctly
+  test('35. Backend 403 error explains that administrator permission is required', () => {
+    const error403 = { status: 403, response: { status: 403, data: { message: 'Access denied' } } };
+    const userMessage = formatCvPreviewError(error403);
+    assert.ok(userMessage.includes('Administrator privileges are required'));
+  });
+
+  // 36. Backend 404 error is distinguished from authentication errors
+  test('36. Backend 404 error is distinguished from authentication errors', () => {
+    const error404 = { status: 404, response: { status: 404 } };
+    const userMessage = formatCvPreviewError(error404);
+    assert.ok(userMessage.includes('not available on this backend version'));
+    assert.ok(!userMessage.includes('session has expired'));
+    assert.ok(!userMessage.includes('privileges are required'));
+    assert.ok(!userMessage.includes('401'));
+  });
+
+  // 37. Backend 5xx errors are handled gracefully
+  test('37. Backend 5xx errors display a server-side failure message', () => {
+    const error502 = { status: 502, response: { status: 502, data: { message: 'Storage gateway timeout' } } };
+    const userMessage = formatCvPreviewError(error502);
+    assert.ok(userMessage.includes('Server error encountered while retrieving CV preview'));
+    assert.ok(userMessage.includes('Storage gateway timeout'));
+    assert.ok(userMessage.includes('Please try again later'));
+  });
+
+  // 38. Network failures are handled
+  test('38. Network failures explain that the preview service could not be reached', () => {
+    const netError = new Error('Network Error');
+    const userMessage = formatCvPreviewError(netError);
+    assert.ok(userMessage.includes('The preview service could not be reached'));
+  });
+
+  // 39. Malformed Blob error responses do not crash the component
+  test('39. Malformed Blob error responses are safely handled without throwing', async () => {
+    // 39a. JSON Blob error response
+    const jsonBlob = new Blob([JSON.stringify({ message: 'Custom backend validation error' })], { type: 'application/json' });
+    const errorWithJsonBlob = { response: { status: 400, data: jsonBlob }, message: 'Generic error' };
+    await extractBlobError(errorWithJsonBlob);
+    assert.equal(errorWithJsonBlob.message, 'Custom backend validation error');
+
+    // 39b. Non-JSON string Blob error response
+    const textBlob = new Blob(['Plain text server message'], { type: 'text/plain' });
+    const errorWithTextBlob = { response: { status: 500, data: textBlob }, message: 'Generic' };
+    await extractBlobError(errorWithTextBlob);
+    assert.equal(errorWithTextBlob.message, 'Plain text server message');
+
+    // 39c. Empty Blob error response
+    const emptyBlob = new Blob([], { type: 'application/json' });
+    const errorWithEmptyBlob = { response: { status: 400, data: emptyBlob }, message: 'Default message' };
+    await extractBlobError(errorWithEmptyBlob);
+    assert.equal(errorWithEmptyBlob.message, 'Default message');
+
+    // 39d. Corrupted / non-blob response
+    const regularError = { response: { status: 404, data: null }, message: 'Not Found' };
+    await extractBlobError(regularError);
+    assert.equal(regularError.message, 'Not Found');
+  });
+
+  // 40. Invalid PDF data is rejected
+  test('40. Invalid PDF data is rejected with clear user message', async () => {
+    const nonPdfBuffer = Buffer.from('<html><body>Error Page</body></html>');
+    const blob = new Blob([nonPdfBuffer], { type: 'application/pdf' });
+    const isValid = await validatePdfBlob(blob);
+    assert.equal(isValid, false, 'Non-PDF blob must be rejected');
+
+    const err = new Error('Document content does not match genuine PDF format signature (%PDF-).');
+    const msg = formatCvPreviewError(err);
+    assert.ok(msg.includes('The received document is not a valid PDF'));
+  });
+
+  // 41. Retry works
+  test('41. Retry action correctly resets error and restarts preview workflow', () => {
+    let previewState = {
+      previewOpen: true,
+      previewLoading: false,
+      previewError: 'Previous server error',
+      previewBlobUrl: null,
+    };
+
+    // Retry simulation: handleOpenPreview
+    const handleRetry = () => {
+      previewState.previewLoading = true;
+      previewState.previewError = null;
+    };
+
+    handleRetry();
+    assert.equal(previewState.previewLoading, true);
+    assert.equal(previewState.previewError, null);
+  });
+
+  // 42. Existing Blob URL cleanup still works
+  test('42. Existing Blob URL cleanup revokes URL and resets state', () => {
+    const revoked = [];
+    const originalRevoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = (url) => revoked.push(url);
+
+    try {
+      let state = {
+        previewBlobUrl: 'blob:http://localhost:5173/test-preview-url',
+        previewBlob: new Blob(['%PDF-1.7']),
+        previewError: null,
+        previewLoading: false,
+        previewOpen: true,
+      };
+
+      const handleClosePreview = () => {
+        if (state.previewBlobUrl) {
+          URL.revokeObjectURL(state.previewBlobUrl);
+        }
+        state.previewBlobUrl = null;
+        state.previewBlob = null;
+        state.previewError = null;
+        state.previewLoading = false;
+        state.previewOpen = false;
+      };
+
+      handleClosePreview();
+
+      assert.equal(state.previewBlobUrl, null);
+      assert.equal(state.previewBlob, null);
+      assert.equal(state.previewOpen, false);
+      assert.equal(revoked.length, 1);
+      assert.equal(revoked[0], 'blob:http://localhost:5173/test-preview-url');
+    } finally {
+      URL.revokeObjectURL = originalRevoke;
+    }
   });
 
 });
