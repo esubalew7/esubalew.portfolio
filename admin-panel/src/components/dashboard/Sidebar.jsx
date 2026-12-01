@@ -24,6 +24,7 @@ import {
   Activity,
   Share2,
   ImageIcon,
+  LayoutGrid,
 } from 'lucide-react';
 import api from '../../utils/api';
 
@@ -64,9 +65,11 @@ const NAV_GROUPS = [
     label: 'Content',
     expandable: true,
     items: [
+      { path: '/dashboard/content', label: 'All Sections', icon: LayoutGrid },
+      { path: '/dashboard/content/resume', label: 'Resume & CV', icon: FileText },
+      { path: '/dashboard/content/media-library', label: 'Media Library', icon: ImageIcon },
       { path: '/dashboard/content/navbar', label: 'Navbar Editor', icon: MenuIcon },
       { path: '/dashboard/content/social-links', label: 'Social Links', icon: Share2 },
-      { path: '/dashboard/content/media-library', label: 'Media Library', icon: ImageIcon },
       { path: '/dashboard/content/footer', label: 'Footer Editor', icon: Copyright },
       { path: '/dashboard/content/hero', label: 'Hero Section', icon: Eye },
       { path: '/dashboard/content/about', label: 'About Section', icon: UserIcon },
@@ -141,13 +144,24 @@ const Sidebar = ({ open, onClose, admin }) => {
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
             <div className="flex items-center justify-between px-3 mb-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500 dark:text-gray-500">
-                {group.label}
-              </p>
+              {group.expandable ? (
+                <NavLink
+                  to="/dashboard/content"
+                  className="text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500 dark:text-gray-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                >
+                  {group.label}
+                </NavLink>
+              ) : (
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500 dark:text-gray-500">
+                  {group.label}
+                </p>
+              )}
               {group.expandable && (
                 <button
+                  type="button"
                   onClick={() => setContentExpanded(!contentExpanded)}
                   className="p-0.5 rounded hover:bg-white/70 dark:hover:bg-white/[0.06] text-gray-400"
+                  aria-label="Toggle content menu"
                 >
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${contentExpanded ? '' : '-rotate-90'}`} />
                 </button>
@@ -156,8 +170,8 @@ const Sidebar = ({ open, onClose, admin }) => {
 
             <div className="space-y-0.5">
               {group.items.map((item) => {
-                const active = item.path === '/dashboard'
-                  ? location.pathname === '/dashboard'
+                const active = item.path === '/dashboard' || item.path === '/dashboard/content'
+                  ? location.pathname === item.path
                   : location.pathname.startsWith(item.path);
 
                 // If this is a content item and content section is collapsed, don't render

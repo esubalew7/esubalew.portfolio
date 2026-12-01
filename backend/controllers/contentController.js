@@ -1,8 +1,13 @@
 import PortfolioContent from "../models/PortfolioContent.js";
 import jwt from "jsonwebtoken";
+import fs from "fs";
+import path from "path";
+import https from "https";
+import http from "http";
 import { emitContentSectionUpdated } from "../socket/emitters.js";
 import { createNotification } from "../services/notificationService.js";
 import { propagateHeroToDependents } from "../services/contentPropagationService.js";
+import { uploadPdfToCloudinary, deleteCloudinaryRawAsset } from "../middleware/documentUpload.js";
 
 const SOCIAL_PLATFORMS_DEFAULT = [
   { platform: "GitHub", url: "https://github.com/esubalew7", enabled: true },
@@ -445,6 +450,13 @@ const getDefaultContent = () => ({
     title: "Resume",
     url: "/resume.pdf",
     buttonText: "Download Resume",
+    publicId: "",
+    resourceType: "raw",
+    fileName: "",
+    fileSize: 0,
+    format: "pdf",
+    updatedAt: null,
+    version: "",
   },
   contactInfo: {
     email: "esubalew392@gmail.com",
@@ -677,7 +689,7 @@ export const getContent = async (req, res) => {
 
     // Public visitor: filter out unpublished items & categories & certificates, and sort deterministically
     const raw = content.toObject ? content.toObject() : JSON.parse(JSON.stringify(content));
-    
+
     if (raw.experience?.categories) {
       raw.experience.categories = raw.experience.categories
         .filter(c => c.published !== false)
@@ -776,7 +788,16 @@ export const updateContent = async (req, res) => {
 
     for (const field of allowedFields) {
       if (req.body[field] !== undefined) {
-        content[field] = req.body[field];
+        if (field === "resume" && typeof req.body.resume === "object" && req.body.resume !== null) {
+          // Preserve existing uploaded CV metadata (fileName, fileSize, publicId, etc.) when updating resume settings
+          const existingResume = content.resume?.toObject ? content.resume.toObject() : (content.resume || {});
+          content.resume = {
+            ...existingResume,
+            ...req.body.resume,
+          };
+        } else {
+          content[field] = req.body[field];
+        }
         updatedFields.push(field);
       }
     }
@@ -788,6 +809,17 @@ export const updateContent = async (req, res) => {
         enabled: s.enabled !== undefined ? s.enabled : true,
       }));
       updatedFields.push("footer");
+    }
+
+    if (updatedFields.includes("resume") && content.resume?.url) {
+      if (content.experience) {
+        content.experience.resumeUrl = content.resume.url;
+        if (!updatedFields.includes("experience")) updatedFields.push("experience");
+      }
+      if (content.hero?.cta?.secondary) {
+        content.hero.cta.secondary.link = content.resume.url;
+        if (!updatedFields.includes("hero")) updatedFields.push("hero");
+      }
     }
 
     await content.save();
@@ -803,20 +835,24 @@ export const updateContent = async (req, res) => {
       await content.save();
     }
 
-    for (const section of updatedFields) {
-      emitContentSectionUpdated(section, content[section]);
-    }
+    try {
+      for (const section of updatedFields) {
+        emitContentSectionUpdated(section, content[section]);
+      }
 
-    if (updatedFields.length > 0) {
-      const sectionNames = updatedFields.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(', ');
-      await createNotification({
-        type: "content",
-        title: "Content updated",
-        description: `${updatedFields.length} section(s) updated`,
-        message: sectionNames,
-        relatedId: content._id,
-        relatedModel: "PortfolioContent",
-      });
+      if (updatedFields.length > 0) {
+        const sectionNames = updatedFields.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(', ');
+        await createNotification({
+          type: "content",
+          title: "Content updated",
+          description: `${updatedFields.length} section(s) updated`,
+          message: sectionNames,
+          relatedId: content._id,
+          relatedModel: "PortfolioContent",
+        });
+      }
+    } catch (socketOrNotifyErr) {
+      console.warn("Socket or notification dispatch warning:", socketOrNotifyErr.message);
     }
 
     res.status(200).json({ success: true, data: content });
@@ -874,5 +910,288 @@ export const updateSocialLinks = async (req, res) => {
     res.status(200).json({ success: true, data: content.socialLinks });
   } catch (error) {
     res.status(500).json({ success: false, message: "Server Error", error: error.message });
+  }
+};
+
+/**
+ * POST /api/content/resume
+ * Authenticated administrator endpoint to upload a new CV PDF document to Cloudinary raw storage
+ * and atomically synchronize the active CV URL across resume, experience, and hero sections.
+ */
+export const uploadResumeDocument = async (req, res) => {
+  let uploadedCloudinaryAsset = null;
+  const correlationId = `cv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({
+        success: false,
+        correlationId,
+        message: 'No document file uploaded. Please provide a PDF file with field name "file".',
+      });
+    }
+
+    const { buffer, originalname, size } = req.file;
+    console.log(`[CV-Upload:${correlationId}] Ingested PDF document: "${originalname}" (${size} bytes)`);
+
+    // 1. Upload to Cloudinary using raw resource type in portfolio-cv folder
+    let cloudinaryResult;
+    try {
+      cloudinaryResult = await uploadPdfToCloudinary(buffer, originalname);
+      uploadedCloudinaryAsset = cloudinaryResult;
+      console.log(`[CV-Upload:${correlationId}] Cloudinary raw upload succeeded: public_id=${cloudinaryResult.public_id}`);
+    } catch (uploadError) {
+      console.error(`[CV-Upload:${correlationId}] Cloudinary CV upload failure:`, uploadError.message);
+      return res.status(502).json({
+        success: false,
+        correlationId,
+        message: "Failed to upload document to Cloudinary storage",
+        error: uploadError.message,
+      });
+    }
+
+    const secureUrl = cloudinaryResult.secure_url || cloudinaryResult.url;
+    const publicId = cloudinaryResult.public_id;
+    const resourceType = cloudinaryResult.resource_type || "raw";
+    const format = cloudinaryResult.format || "pdf";
+    const uploadedAt = new Date();
+    const version = String(cloudinaryResult.version || "");
+
+    // 2. Persist to MongoDB atomically across all 3 CV locations
+    let updatedContent;
+    try {
+      let content = await PortfolioContent.findOne();
+      if (!content) {
+        content = await PortfolioContent.create(getDefaultContent());
+      }
+
+      updatedContent = await PortfolioContent.findOneAndUpdate(
+        { _id: content._id },
+        {
+          $set: {
+            "resume.url": secureUrl,
+            "resume.publicId": publicId,
+            "resume.resourceType": resourceType,
+            "resume.fileName": originalname,
+            "resume.fileSize": size,
+            "resume.format": format,
+            "resume.version": version,
+            "resume.updatedAt": uploadedAt,
+            "experience.resumeUrl": secureUrl,
+            "hero.cta.secondary.link": secureUrl,
+          },
+        },
+        { new: true, runValidators: true }
+      );
+      console.log(`[CV-Upload:${correlationId}] MongoDB atomic persistence complete for content._id=${content._id}`);
+    } catch (dbError) {
+      console.error(`[CV-Upload:${correlationId}] MongoDB CV persistence error. Initiating safe reconciliation check:`, dbError.message);
+
+      // 4. Query MongoDB again to determine whether the document references the newly uploaded publicId
+      let reconciliationDetermined = false;
+      let isNewAssetActiveInDb = false;
+
+      try {
+        const recheckContent = await PortfolioContent.findOne();
+        reconciliationDetermined = true;
+        if (
+          recheckContent?.resume?.publicId === publicId ||
+          (recheckContent?.resume?.url && recheckContent.resume.url === secureUrl)
+        ) {
+          isNewAssetActiveInDb = true;
+          updatedContent = recheckContent;
+        }
+      } catch (reconError) {
+        console.error(`[CV-Upload:${correlationId}] MongoDB reconciliation check failed (database unreachable):`, reconError.message);
+        reconciliationDetermined = false;
+      }
+
+      // 5. If the new asset is confirmed as the active CV, DO NOT delete it!
+      if (reconciliationDetermined && isNewAssetActiveInDb) {
+        console.log(`[CV-Upload:${correlationId}] [Reconciliation] Asset ${publicId} confirmed active in MongoDB despite initial timeout. Preserving Cloudinary asset.`);
+        // Proceed to notification and return success since record is active
+      } else if (reconciliationDetermined && !isNewAssetActiveInDb) {
+        // 6. Confirmed NOT persisted and asset is NOT active: safe to delete newly uploaded orphan
+        console.log(`[CV-Upload:${correlationId}] [Reconciliation] Asset ${publicId} confirmed not active in MongoDB. Deleting orphaned Cloudinary asset.`);
+        if (uploadedCloudinaryAsset?.public_id) {
+          try {
+            await deleteCloudinaryRawAsset(uploadedCloudinaryAsset.public_id);
+          } catch (cleanupError) {
+            console.error(`[CV-Upload:${correlationId}] Orphaned Cloudinary asset cleanup error:`, cleanupError.message);
+          }
+        }
+
+        return res.status(500).json({
+          success: false,
+          correlationId,
+          message: "Failed to persist CV metadata to database. Active CV remains unchanged.",
+          error: dbError.message,
+        });
+      } else {
+        // 7. Database state cannot be determined because MongoDB remains unavailable:
+        // DO NOT delete the Cloudinary asset. Preserve it and log enough information for safe reconciliation.
+        console.warn(`[CV-Upload:${correlationId}] [CRITICAL RECONCILIATION] Database unavailable. Preserving Cloudinary asset ${publicId} to prevent active data loss. URL: ${secureUrl}`);
+
+        return res.status(503).json({
+          success: false,
+          correlationId,
+          message: "Database unavailable during persistence and reconciliation. Uploaded asset preserved in storage.",
+          error: dbError.message,
+          reconciliationInfo: {
+            publicId,
+            secureUrl,
+            preserved: true,
+          },
+        });
+      }
+    }
+
+    // 3. Emit real-time updates and notification (non-blocking)
+    try {
+      if (updatedContent?.resume) emitContentSectionUpdated("resume", updatedContent.resume);
+      if (updatedContent?.experience) emitContentSectionUpdated("experience", updatedContent.experience);
+      if (updatedContent?.hero) emitContentSectionUpdated("hero", updatedContent.hero);
+
+      await createNotification({
+        type: "content",
+        title: "CV updated",
+        description: `CV PDF "${originalname}" uploaded successfully`,
+        message: "Resume, Experience, and Hero links synchronized",
+        relatedId: updatedContent._id,
+        relatedModel: "PortfolioContent",
+      });
+    } catch (notifyErr) {
+      console.warn(`[CV-Upload:${correlationId}] CV notification dispatch warning:`, notifyErr.message);
+    }
+
+    // 4. Return consistent API response containing CV metadata
+    return res.status(200).json({
+      success: true,
+      correlationId,
+      message: "CV uploaded and synchronized successfully",
+      data: {
+        secureUrl,
+        publicId,
+        resourceType,
+        originalFilename: originalname,
+        format,
+        fileSize: size,
+        uploadedAt,
+        version,
+      },
+    });
+  } catch (error) {
+    console.error(`[CV-Upload:${correlationId}] Unexpected error in uploadResumeDocument:`, error.message);
+    return res.status(500).json({
+      success: false,
+      correlationId,
+      message: "Unexpected server error during CV upload",
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * Streams the active CV PDF for inline preview in the Admin Dashboard.
+ * Protected: requires administrator credentials (protect, adminOnly).
+ * Safe from SSRF: only retrieves active document from MongoDB or verified local repository asset.
+ */
+export const previewResumeDocument = async (req, res) => {
+  return streamActiveCvDocument(req, res, 'inline');
+};
+
+/**
+ * Streams the active CV PDF as a native attachment for reliable download.
+ * Protected: requires administrator credentials (protect, adminOnly).
+ */
+export const downloadResumeDocument = async (req, res) => {
+  return streamActiveCvDocument(req, res, 'attachment');
+};
+
+const streamActiveCvDocument = async (req, res, dispositionType = 'inline') => {
+  try {
+    let content = await PortfolioContent.findOne();
+    if (!content) {
+      content = getDefaultContent();
+    }
+
+    const activeUrl = content.resume?.url || content.experience?.resumeUrl || '/resume.pdf';
+    const originalName = content.resume?.fileName || 'Esubalew_Molla_Resume.pdf';
+    const safeFilename = path.basename(originalName).replace(/[^a-zA-Z0-9_.-]/g, '_');
+
+    // Case 1: Local / Fallback static PDF
+    if (!activeUrl || activeUrl === '/resume.pdf' || activeUrl.startsWith('/')) {
+      const candidates = [
+        path.resolve(process.cwd(), 'admin-panel/public/resume.pdf'),
+        path.resolve(process.cwd(), 'frontend/public/resume.pdf'),
+        path.resolve(process.cwd(), '../frontend/public/resume.pdf'),
+        path.resolve(process.cwd(), 'public/resume.pdf'),
+      ];
+      let filePath = null;
+      for (const c of candidates) {
+        if (fs.existsSync(c)) {
+          filePath = c;
+          break;
+        }
+      }
+
+      if (!filePath) {
+        return res.status(404).json({
+          success: false,
+          message: 'Default resume document not found on server.',
+        });
+      }
+
+      const stat = fs.statSync(filePath);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Length', stat.size);
+      res.setHeader('Content-Disposition', `${dispositionType}; filename="${safeFilename}"`);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
+    // Case 2: Cloudinary or remote HTTPS PDF
+    if (activeUrl.startsWith('http://') || activeUrl.startsWith('https://')) {
+      const client = activeUrl.startsWith('https://') ? https : http;
+
+      const request = client.get(activeUrl, (cloudRes) => {
+        if (cloudRes.statusCode >= 400) {
+          return res.status(502).json({
+            success: false,
+            message: `Storage provider returned HTTP ${cloudRes.statusCode} when retrieving CV document.`,
+          });
+        }
+
+        res.setHeader('Content-Type', 'application/pdf');
+        if (cloudRes.headers['content-length']) {
+          res.setHeader('Content-Length', cloudRes.headers['content-length']);
+        }
+        res.setHeader('Content-Disposition', `${dispositionType}; filename="${safeFilename}"`);
+        res.setHeader('Cache-Control', 'private, no-cache');
+        cloudRes.pipe(res);
+      });
+
+      request.on('error', (err) => {
+        if (!res.headersSent) {
+          res.status(502).json({
+            success: false,
+            message: `Failed to stream CV document from storage: ${err.message}`,
+          });
+        }
+      });
+      return;
+    }
+
+    return res.status(400).json({
+      success: false,
+      message: 'Active CV URL is invalid or unsupported.',
+    });
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        message: `Failed to retrieve CV document: ${error.message}`,
+      });
+    }
   }
 };

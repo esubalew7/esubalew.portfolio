@@ -5,6 +5,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { useContentStore, defaultContent } from '../store/contentStore';
 import { useTheme } from '../context/ThemeContext';
+import { resolveActiveCvUrl } from '../utils/cvResolver.js';
 
 // ─── Station Data Builder ─────────────────────────────────────────────────────
 // Calculates deterministic world-space coordinates with connected, balanced spacing
@@ -1644,7 +1645,7 @@ export const ExperienceSection = () => {
 
   const eyebrow = content?.experience?.eyebrow || 'Career Record';
   const title = content?.experience?.title || "Where I've built\nreal systems.";
-  const resumeUrl = content?.experience?.resumeUrl || content?.resume?.url || '/resume.pdf';
+  const resumeUrl = resolveActiveCvUrl(content);
   const resumeText = content?.experience?.resumeText || 'Resume';
 
   const stations = useMemo(() => buildStations(categories, certs), [

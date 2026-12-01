@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Save,
   ChevronDown,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 import Button from '../components/ui/Button';
 import FormInput from '../components/ui/FormInput';
+import CvManager from '../components/content/CvManager';
 import { useToast } from '../context/ToastContext';
 import api from '../utils/api';
 
@@ -274,6 +276,14 @@ const ContentEditor = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 max-w-4xl">
+      <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+        <Link to="/dashboard/content" className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors font-medium">
+          Content Management
+        </Link>
+        <span>/</span>
+        <span className="text-gray-900 dark:text-gray-200 font-semibold">All-in-One Content Editor</span>
+      </div>
+
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight">Content Editor</h1>
@@ -462,11 +472,67 @@ const ContentEditor = () => {
           />
         </AccordionPanel>
 
-        {/* Resume Section */}
-        <AccordionPanel title="Resume">
-          <FormInput label="Title" value={resume?.title || ''} onChange={(e) => updateField('resume', 'title', e.target.value)} />
-          <FormInput label="Resume URL" value={resume?.url || ''} onChange={(e) => updateField('resume', 'url', e.target.value)} />
-          <FormInput label="Button Text" value={resume?.buttonText || ''} onChange={(e) => updateField('resume', 'buttonText', e.target.value)} />
+        {/* Resume & CV Management Section */}
+        <AccordionPanel title="Resume & CV Management">
+          <CvManager
+            resume={resume}
+            onUploadSuccess={(uploadedData) => {
+              setContent((prev) => ({
+                ...prev,
+                resume: {
+                  ...prev?.resume,
+                  url: uploadedData.secureUrl,
+                  publicId: uploadedData.publicId,
+                  resourceType: uploadedData.resourceType,
+                  fileName: uploadedData.originalFilename,
+                  fileSize: uploadedData.fileSize,
+                  format: uploadedData.format,
+                  updatedAt: uploadedData.uploadedAt,
+                  version: uploadedData.version,
+                },
+                experience: {
+                  ...prev?.experience,
+                  resumeUrl: uploadedData.secureUrl,
+                },
+                hero: {
+                  ...prev?.hero,
+                  cta: {
+                    ...prev?.hero?.cta,
+                    secondary: {
+                      ...prev?.hero?.cta?.secondary,
+                      link: uploadedData.secureUrl,
+                    },
+                  },
+                },
+              }));
+            }}
+          />
+
+          <div className="pt-4 border-t border-gray-100 dark:border-gray-800 space-y-4">
+            <h4 className="text-sm font-bold text-gray-900 dark:text-white">Call-to-Action & Labels</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <FormInput
+                label="Section Heading / Title"
+                value={resume?.title || ''}
+                onChange={(e) => updateField('resume', 'title', e.target.value)}
+                placeholder="e.g. Resume"
+              />
+              <FormInput
+                label="Button Display Text"
+                value={resume?.buttonText || ''}
+                onChange={(e) => updateField('resume', 'buttonText', e.target.value)}
+                placeholder="e.g. Download Resume"
+              />
+            </div>
+
+            <FormInput
+              label="Active CV URL"
+              value={resume?.url || ''}
+              onChange={(e) => updateField('resume', 'url', e.target.value)}
+              placeholder="e.g. /resume.pdf or https://res.cloudinary.com/..."
+              helperText="Automatically updated when uploading a new PDF above. Can also be manually adjusted if required."
+            />
+          </div>
         </AccordionPanel>
 
         {/* Contact Info Section */}

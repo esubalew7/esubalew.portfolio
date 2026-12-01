@@ -9,6 +9,7 @@ import { useTrackSection } from '../hooks/useVisitorTracking';
 import { ContactSkeleton } from '../components/SkeletonLoader';
 import { EASINGS, SPRINGS } from '../animations/variants';
 import api from '../utils/api';
+import { resolveActiveCvUrl } from '../utils/cvResolver.js';
 
 /* ═══════════════════════════════════════════════════════════════
    CANVAS ERROR BOUNDARY
@@ -894,7 +895,7 @@ export const ContactSection = () => {
     : null;
   const githubUrl = githubSocial?.url || 'https://github.com/esubalew7';
 
-  const resumeUrl = content?.resume?.url || '/resume.pdf';
+  const resumeUrl = resolveActiveCvUrl(content);
 
   // 3 Channel Tiles Data
   const TILES = [

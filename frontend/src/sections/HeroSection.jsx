@@ -6,6 +6,7 @@ import { useTheme } from '../context/ThemeContext';
 import { scrollToSectionById } from '../utils/sectionNavigation';
 import { TECH_ICON_PATHS } from '../components/hero/techIconPaths';
 import { AvailabilityTicker } from '../components/common/AvailabilityTicker';
+import { resolveActiveCvUrl, triggerCvDownload, buildHeroDownloadFeedback } from '../utils/cvResolver.js';
 
 // Lazy-load the WebGL canvas so critical text renders in <100ms
 const CircuitCanvas = lazy(() => import('../components/hero/CircuitCanvas'));
@@ -211,6 +212,18 @@ function CTARow({
   resumeUrl = '/resume.pdf',
   isDarkMode = true,
 }) {
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadFeedback, setDownloadFeedback] = useState(null);
+  const feedbackTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
   const handlePrimaryClick = (e) => {
     if (!primaryLink || primaryLink === '#projects' || primaryLink.startsWith('#')) {
       e.preventDefault();
@@ -219,106 +232,156 @@ function CTARow({
     }
   };
 
-  const handleResumeClick = (e) => {
-    if (resumeUrl && resumeUrl.startsWith('/')) {
-      e.preventDefault();
-      const link = document.createElement('a');
-      link.href = resumeUrl;
-      link.setAttribute('download', 'Esubalew_Molla_Resume.pdf');
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+  const handleResumeClick = async (e) => {
+    e.preventDefault();
+    if (isDownloading) return;
+
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+
+    setDownloadFeedback(null);
+    setIsDownloading(true);
+
+    const result = await triggerCvDownload(resumeUrl, 'Esubalew_Molla_Resume.pdf');
+    setIsDownloading(false);
+
+    const feedback = buildHeroDownloadFeedback(result);
+    if (feedback) {
+      setDownloadFeedback(feedback);
+      feedbackTimerRef.current = setTimeout(() => setDownloadFeedback(null), 9000);
     }
   };
 
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: 0.9, duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-      className="flex flex-wrap items-center gap-4"
-    >
-      {/* Primary — filled orange */}
-      <a
-        href={primaryLink || '#projects'}
-        onClick={handlePrimaryClick}
-        data-cursor="hover"
-        className="group relative inline-flex items-center gap-2.5 overflow-hidden font-mono"
-        style={{
-          padding: '12px 28px',
-          background: 'var(--orange)',
-          color: '#fff',
-          borderRadius: 4,
-          fontSize: 13,
-          letterSpacing: '0.06em',
-          textTransform: 'uppercase',
-          fontWeight: 500,
-          textDecoration: 'none',
-          cursor: 'pointer',
-          transition: 'box-shadow 0.3s',
-        }}
-        onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 0 32px var(--orange-glow)'; }}
-        onMouseLeave={e => { e.currentTarget.style.boxShadow = 'none'; }}
-      >
-        {/* Sheen sweep */}
-        <span
-          className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700"
-          style={{ background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent)' }}
-          aria-hidden="true"
-        />
-        <span className="relative">{primaryText || 'Selected Work'}</span>
-        <svg
-          width="16"
-          height="16"
-          style={{ width: 16, height: 16, flexShrink: 0 }}
-          className="relative transition-transform duration-300 group-hover:translate-x-1"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-        </svg>
-      </a>
+  const feedbackStyles =
+    downloadFeedback?.type === 'warning'
+      ? {
+          bg: isDarkMode ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.1)',
+          border: isDarkMode ? 'rgba(245,158,11,0.3)' : 'rgba(245,158,11,0.35)',
+          color: isDarkMode ? '#fbbf24' : '#b45309',
+        }
+      : {
+          bg: isDarkMode ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.1)',
+          border: isDarkMode ? 'rgba(239,68,68,0.3)' : 'rgba(239,68,68,0.35)',
+          color: isDarkMode ? '#f87171' : '#b91c1c',
+        };
 
-      {/* Secondary — ghost */}
-      <a
-        href={resumeUrl}
-        download="Esubalew_Molla_Resume.pdf"
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={handleResumeClick}
-        data-cursor="hover"
-        className="inline-flex items-center gap-2 font-mono link-underline"
-        style={{
-          fontSize: 13,
-          letterSpacing: '0.06em',
-          textTransform: 'uppercase',
-          color: isDarkMode ? 'var(--text-secondary)' : '#374151',
-          textDecoration: 'none',
-          padding: '12px 4px',
-          cursor: 'pointer',
-          transition: 'color 0.2s',
-        }}
-        onMouseEnter={e => { e.currentTarget.style.color = isDarkMode ? 'var(--text-primary)' : '#0D1117'; }}
-        onMouseLeave={e => { e.currentTarget.style.color = isDarkMode ? 'var(--text-secondary)' : '#374151'; }}
+  return (
+    <div>
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.9, duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+        className="flex flex-wrap items-center gap-4"
       >
-        <svg
-          width="16"
-          height="16"
-          style={{ width: 16, height: 16, flexShrink: 0 }}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={1.5}
+        {/* Primary — filled orange */}
+        <a
+          href={primaryLink || '#projects'}
+          onClick={handlePrimaryClick}
+          data-cursor="hover"
+          className="group relative inline-flex items-center gap-2.5 overflow-hidden font-mono"
+          style={{
+            padding: '12px 28px',
+            background: 'var(--orange)',
+            color: '#fff',
+            borderRadius: 4,
+            fontSize: 13,
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            fontWeight: 500,
+            textDecoration: 'none',
+            cursor: 'pointer',
+            transition: 'box-shadow 0.3s',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 0 32px var(--orange-glow)'; }}
+          onMouseLeave={e => { e.currentTarget.style.boxShadow = 'none'; }}
         >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-        </svg>
-        {secondaryText || 'Download CV'}
-      </a>
-    </motion.div>
+          {/* Sheen sweep */}
+          <span
+            className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700"
+            style={{ background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent)' }}
+            aria-hidden="true"
+          />
+          <span className="relative">{primaryText || 'Selected Work'}</span>
+          <svg
+            width="16"
+            height="16"
+            style={{ width: 16, height: 16, flexShrink: 0 }}
+            className="relative transition-transform duration-300 group-hover:translate-x-1"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+          </svg>
+        </a>
+
+        {/* Secondary — ghost */}
+        <a
+          href={resumeUrl}
+          download="Esubalew_Molla_Resume.pdf"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={handleResumeClick}
+          aria-busy={isDownloading}
+          data-cursor="hover"
+          className="inline-flex items-center gap-2 font-mono link-underline"
+          style={{
+            fontSize: 13,
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            color: isDarkMode ? 'var(--text-secondary)' : '#374151',
+            textDecoration: 'none',
+            padding: '12px 4px',
+            cursor: isDownloading ? 'wait' : 'pointer',
+            opacity: isDownloading ? 0.75 : 1,
+            transition: 'color 0.2s, opacity 0.2s',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.color = isDarkMode ? 'var(--text-primary)' : '#0D1117'; }}
+          onMouseLeave={e => { e.currentTarget.style.color = isDarkMode ? 'var(--text-secondary)' : '#374151'; }}
+        >
+          <svg
+            width="16"
+            height="16"
+            style={{ width: 16, height: 16, flexShrink: 0 }}
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={1.5}
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          </svg>
+          {isDownloading ? 'Downloading...' : (secondaryText || 'Download CV')}
+        </a>
+      </motion.div>
+
+      {downloadFeedback && (
+        <div
+          role={downloadFeedback.type === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+          className="mt-3 inline-flex items-center gap-2.5 px-3 py-2 font-mono text-xs rounded"
+          style={{
+            background: feedbackStyles.bg,
+            border: `1px solid ${feedbackStyles.border}`,
+            color: feedbackStyles.color,
+            maxWidth: 540,
+          }}
+        >
+          <span className="leading-snug">{downloadFeedback.message}</span>
+          <button
+            type="button"
+            onClick={() => setDownloadFeedback(null)}
+            aria-label="Dismiss download message"
+            className="ml-1 opacity-75 hover:opacity-100 bg-transparent border-0 cursor-pointer font-mono text-sm leading-none"
+            style={{ color: feedbackStyles.color }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -378,7 +441,7 @@ export const HeroSection = () => {
   const name = hero?.name || 'Esubalew Molla';
   const desc = hero?.description ||
     'Building production-grade distributed systems, MERN platforms, and real-time web architecture — from API design to production deployment.';
-  const resumeUrl = resume?.url || '/resume.pdf';
+  const resumeUrl = resolveActiveCvUrl(content);
 
   const heroTitles = Array.isArray(hero?.titles) && hero.titles.length > 0 ? hero.titles : TYPEWRITER_ROLES;
   const role = useTypewriter(heroTitles, 70, 35, 2400);

@@ -4,9 +4,9 @@ const rawBaseUrl =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.MODE === "development"
     ? "http://127.0.0.1:5000"
-    : "https://portfolio-backend-gxhv.onrender.com");
+    : "https://esubalew-portfolio-backend.onrender.com");
 
-const API_BASE_URL = rawBaseUrl.trim().replace(/\/$/, '');
+const API_BASE_URL = rawBaseUrl.trim().replace(/\/$/, '').replace(/\/api$/, '');
 
 // Axios instance configured for HttpOnly cookie auth + Bearer token fallback.
 // withCredentials: true ensures the cookie is sent cross-origin.
@@ -74,6 +74,84 @@ const apiClient = {
   put: (url, data, config) => api.put(url, data, config).then((res) => res.data),
   delete: (url, config) => api.delete(url, config).then((res) => res.data),
   request: (config) => api.request(config).then((res) => res.data),
+  uploadResumeDocument: (file, onProgress) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/api/content/resume', formData, {
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          onProgress(percent);
+        }
+      },
+    }).then((res) => res.data);
+  },
+  getResumePreviewBlob: async () => {
+    try {
+      const res = await api.get('/api/content/resume/preview', {
+        responseType: 'blob',
+      });
+      return res.data;
+    } catch (error) {
+      const data = error.response?.data;
+      if (data && typeof data === 'object' && typeof data.text === 'function') {
+        try {
+          const text = await data.text();
+          if (text) {
+            try {
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') {
+                error.response.data = parsed;
+                if (parsed.message) {
+                  error.message = parsed.message;
+                }
+              }
+            } catch {
+              if (text.length < 200 && !text.includes('<html')) {
+                error.message = text;
+              }
+            }
+          }
+        } catch {
+          // Ignore Blob read errors
+        }
+      }
+      throw error;
+    }
+  },
+  downloadResumeBlob: async () => {
+    try {
+      const res = await api.get('/api/content/resume/download', {
+        responseType: 'blob',
+      });
+      return res.data;
+    } catch (error) {
+      const data = error.response?.data;
+      if (data && typeof data === 'object' && typeof data.text === 'function') {
+        try {
+          const text = await data.text();
+          if (text) {
+            try {
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') {
+                error.response.data = parsed;
+                if (parsed.message) {
+                  error.message = parsed.message;
+                }
+              }
+            } catch {
+              if (text.length < 200 && !text.includes('<html')) {
+                error.message = text;
+              }
+            }
+          }
+        } catch {
+          // Ignore Blob read errors
+        }
+      }
+      throw error;
+    }
+  },
 };
 
 export default apiClient;

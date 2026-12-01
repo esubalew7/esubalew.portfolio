@@ -1,10 +1,11 @@
 import { create } from 'zustand';
+import { resolveActiveCvUrl } from '../utils/cvResolver.js';
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_URL ||
-  (import.meta.env.MODE === 'development'
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
+  (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'development'
     ? 'http://127.0.0.1:5000'
-    : 'https://portfolio-backend-gxhv.onrender.com');
+    : 'https://esubalew-portfolio-backend.onrender.com');
 
 export const defaultContent = {
   hero: {
@@ -106,6 +107,11 @@ export const defaultContent = {
     ],
   },
   experience: {
+    title: "Where I've built\nreal systems.",
+    subtitle: 'Production experience building full-stack applications, distributed microservices, and real-time platforms.',
+    eyebrow: 'Career Record',
+    resumeUrl: '/resume.pdf',
+    resumeText: 'Resume',
     categories: [
       {
         name: 'Engineering Experience',
@@ -459,6 +465,8 @@ export function mapBackendContent(raw) {
       ? data.footer.socials
       : defaultContent.socialLinks;
 
+  const activeCvUrl = resolveActiveCvUrl(data);
+
   return {
     hero: {
       ...defaultContent.hero,
@@ -482,6 +490,7 @@ export function mapBackendContent(raw) {
         secondary: {
           ...defaultContent.hero.cta.secondary,
           ...(data.hero?.cta?.secondary || {}),
+          link: activeCvUrl,
         },
       },
     },
@@ -524,7 +533,7 @@ export function mapBackendContent(raw) {
       title: data.experience?.title || defaultContent.experience.title,
       subtitle: data.experience?.subtitle || defaultContent.experience.subtitle,
       eyebrow: data.experience?.eyebrow || defaultContent.experience.eyebrow || 'Career Record',
-      resumeUrl: data.experience?.resumeUrl || data.resume?.url || defaultContent.resume.url,
+      resumeUrl: activeCvUrl,
       resumeText: data.experience?.resumeText || 'Resume',
       categories: mappedExperienceCategories,
     },
@@ -551,7 +560,7 @@ export function mapBackendContent(raw) {
     resume: {
       ...defaultContent.resume,
       ...data.resume,
-      url: data.resume?.url || data.hero?.cta?.secondary?.link || defaultContent.resume.url,
+      url: activeCvUrl,
     },
     sections: {
       ...defaultContent.sections,

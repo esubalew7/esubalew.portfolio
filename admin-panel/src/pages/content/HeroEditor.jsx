@@ -1,4 +1,5 @@
-import { Plus, Trash2, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Plus, Trash2, RefreshCw, FileText } from 'lucide-react';
 import { useContentSection } from '../../hooks/useContentSection';
 import Card from '../../components/ui/Card';
 import SectionHeader from '../../components/ui/SectionHeader';
@@ -317,9 +318,30 @@ const HeroEditor = () => {
         </div>
 
         <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-          <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4">
-            Secondary CTA
-          </h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+              Secondary CTA (Download CV Button)
+            </h3>
+            <Link
+              to="/dashboard/content/resume"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Manage & Upload CV PDF →</span>
+            </Link>
+          </div>
+          <div className="mb-4 p-3 bg-blue-50/70 dark:bg-blue-900/20 border border-blue-200/60 dark:border-blue-800/40 rounded-xl flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-blue-800 dark:text-blue-300">
+              <FileText className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              <span>Looking to update your official CV document? Upload your PDF in the <strong>Resume & CV Manager</strong> to synchronize across Hero, Experience, and Terminal.</span>
+            </div>
+            <Link
+              to="/dashboard/content/resume"
+              className="font-semibold text-blue-600 dark:text-blue-400 hover:underline shrink-0 whitespace-nowrap"
+            >
+              Open CV Manager →
+            </Link>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <FormInput
               label="Text"

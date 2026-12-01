@@ -13,6 +13,7 @@ import Analytics from './pages/dashboard/Analytics';
 import Settings from './pages/Settings';
 import Notifications from './pages/Notifications';
 import ContentIndex from './pages/ContentIndex';
+import ContentEditor from './pages/ContentEditor';
 import HeroEditor from './pages/content/HeroEditor';
 import AboutEditor from './pages/content/AboutEditor';
 import SkillsEditor from './pages/content/SkillsEditor';
@@ -26,6 +27,7 @@ import NavbarEditor from './pages/content/NavbarEditor';
 import FooterEditor from './pages/content/FooterEditor';
 import SocialLinksEditor from './pages/content/SocialLinksEditor';
 import MediaLibrary from './pages/content/MediaLibrary';
+import ResumeEditor from './pages/content/ResumeEditor';
 import Security from './pages/Security';
 import Verify2FA from './pages/auth/Verify2FA';
 import PortfolioMetrics from './pages/dashboard/PortfolioMetrics';
@@ -56,6 +58,8 @@ const App = () => {
                 <Route path="settings" element={<Settings />} />
                 <Route path="security" element={<Security />} />
                 <Route path="content" element={<ContentIndex />} />
+                <Route path="content/editor" element={<ContentEditor />} />
+                <Route path="content-editor" element={<ContentEditor />} />
                 <Route path="content/hero" element={<HeroEditor />} />
                 <Route path="content/about" element={<AboutEditor />} />
                 <Route path="content/skills" element={<SkillsEditor />} />
@@ -69,6 +73,7 @@ const App = () => {
                 <Route path="content/footer" element={<FooterEditor />} />
                 <Route path="content/social-links" element={<SocialLinksEditor />} />
                 <Route path="content/media-library" element={<MediaLibrary />} />
+                <Route path="content/resume" element={<ResumeEditor />} />
                 <Route path="metrics" element={<PortfolioMetrics />} />
               </Route>
 

@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import CommandParser from './commandParser';
 import { buildCommandRegistry } from './commandRegistry';
 import { createLineId } from './terminalConstants';
+import { triggerCvDownload, formatTerminalDownloadFeedback } from '../../utils/cvResolver.js';
 
 export function useTerminal({ content = {}, projects = [] } = {}) {
   const terminalConfig = content.terminal || {};
@@ -69,21 +70,23 @@ Type 'help' and press Enter to begin exploring.`;
     setLines((prev) => [...prev, { id: createLineId(), ...line }]);
   }, []);
 
-  const handleSideEffect = useCallback((result) => {
+  const handleSideEffect = useCallback(async (result) => {
     if (result.type === 'link' && result.url) {
       window.open(result.url, '_blank', 'noopener,noreferrer');
       return;
     }
 
     if (result.type === 'download' && result.fileUrl) {
-      const link = document.createElement('a');
-      link.href = result.fileUrl;
-      link.download = result.fileName || 'Esubalew_Molla_Resume.pdf';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      const downloadResult = await triggerCvDownload(
+        result.fileUrl,
+        result.fileName || 'Esubalew_Molla_Resume.pdf'
+      );
+      const feedback = formatTerminalDownloadFeedback(downloadResult);
+      if (feedback) {
+        appendLine(feedback);
+      }
     }
-  }, []);
+  }, [appendLine]);
 
   const cancelProcessing = useCallback(() => {
     if (processTimeoutRef.current) {

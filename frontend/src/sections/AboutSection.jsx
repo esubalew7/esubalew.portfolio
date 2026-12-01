@@ -269,7 +269,6 @@ function PhotoBlock({ image, name, isDarkMode, clearanceLevel, personnelId }) {
 function MetricsTable({
   stats = [],
   location,
-  resumeUrl = '/resume.pdf',
   education = 'Bahir Dar University',
   academicYear = 'B.Sc. Computer Science',
 }) {
@@ -598,7 +597,6 @@ function LeftColumn({ about, hero, contactInfo, isDarkMode, education, academicY
       <MetricsTable
         stats={about?.stats}
         location={contactInfo?.location}
-        resumeUrl={about?.resume?.url || '/resume.pdf'}
         education={education}
         academicYear={academicYear}
       />

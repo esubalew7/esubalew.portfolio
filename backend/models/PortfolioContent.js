@@ -182,6 +182,13 @@ const resumeSchema = new mongoose.Schema({
   title: { type: String, default: "Resume" },
   url: { type: String, default: "" },
   buttonText: { type: String, default: "Download Resume" },
+  publicId: { type: String, default: "" },
+  resourceType: { type: String, default: "raw" },
+  fileName: { type: String, default: "" },
+  fileSize: { type: Number, default: 0 },
+  format: { type: String, default: "pdf" },
+  updatedAt: { type: Date, default: null },
+  version: { type: String, default: "" },
 }, { _id: false });
 
 const contactWizardStepSchema = new mongoose.Schema({

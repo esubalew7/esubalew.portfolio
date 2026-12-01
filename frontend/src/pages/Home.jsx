@@ -47,10 +47,38 @@ const SectionFallback = () => (
   </div>
 );
 
+/**
+ * Resilient Section Error Boundary
+ * Prevents a runtime error in any individual section from crashing the entire page.
+ */
+class SectionErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error, errorInfo) {
+    console.error('[Home:SectionErrorBoundary] Uncaught section error:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return null;
+    }
+    return this.props.children;
+  }
+}
+
 const lazy = (Component) => (
-  <Suspense fallback={<SectionFallback />}>
-    <Component />
-  </Suspense>
+  <SectionErrorBoundary>
+    <Suspense fallback={<SectionFallback />}>
+      <Component />
+    </Suspense>
+  </SectionErrorBoundary>
 );
 
 export const Home = () => {
@@ -63,7 +91,11 @@ export const Home = () => {
   return (
     <div style={{ position: 'relative' }}>
       {/* Hero — always present, full-bleed behind navbar */}
-      {sections.hero !== false && <HeroSection />}
+      {sections.hero !== false && (
+        <SectionErrorBoundary>
+          <HeroSection />
+        </SectionErrorBoundary>
+      )}
 
       {/* Content sections — conditional via CMS toggles */}
       {sections.about        !== false && lazy(AboutSection)}
