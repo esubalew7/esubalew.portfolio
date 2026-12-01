@@ -157,9 +157,11 @@ export function formatTerminalDownloadFeedback(result) {
 
 /**
  * Maps a `triggerCvDownload` result to a UI feedback state for Hero CTA.
+ * Returns null on success so normal downloads remain unobtrusive, and
+ * returns an error/warning payload only when the download fails or falls back.
  *
  * @param {object} result - Result object returned by triggerCvDownload
- * @returns {{ type: 'success'|'warning'|'error', message: string }}
+ * @returns {{ type: 'warning'|'error', message: string }|null}
  */
 export function buildHeroDownloadFeedback(result) {
   if (!result) {
@@ -170,10 +172,7 @@ export function buildHeroDownloadFeedback(result) {
   }
 
   if (result.ok) {
-    return {
-      type: 'success',
-      message: result.message || 'CV download started.',
-    };
+    return null;
   }
 
   return {

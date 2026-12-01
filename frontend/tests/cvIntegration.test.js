@@ -564,11 +564,11 @@ describe('Phase 3 — Public Portfolio Dynamic CV Integration', () => {
       });
 
       test('15. Hero and Terminal download feedback helpers map success, HTTP error, and network fallback accurately', () => {
-        // Success
+        // Success: Hero returns null (no intrusive inline success box), Terminal outputs confirmation
         const successResult = { ok: true, status: 200, fileName: 'Esubalew_Molla_Resume.pdf', message: 'CV download started.' };
         const heroSuccess = buildHeroDownloadFeedback(successResult);
         const termSuccess = formatTerminalDownloadFeedback(successResult);
-        assert.equal(heroSuccess.type, 'success');
+        assert.equal(heroSuccess, null);
         assert.equal(termSuccess.type, 'output');
         assert.ok(termSuccess.content.includes('Download started'));
 

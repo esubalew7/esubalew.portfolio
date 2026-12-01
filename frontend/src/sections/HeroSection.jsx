@@ -248,31 +248,24 @@ function CTARow({
     setIsDownloading(false);
 
     const feedback = buildHeroDownloadFeedback(result);
-    setDownloadFeedback(feedback);
-    feedbackTimerRef.current = setTimeout(
-      () => setDownloadFeedback(null),
-      feedback.type === 'success' ? 4000 : 9000
-    );
+    if (feedback) {
+      setDownloadFeedback(feedback);
+      feedbackTimerRef.current = setTimeout(() => setDownloadFeedback(null), 9000);
+    }
   };
 
   const feedbackStyles =
-    downloadFeedback?.type === 'success'
+    downloadFeedback?.type === 'warning'
       ? {
-          bg: isDarkMode ? 'rgba(16,185,129,0.08)' : 'rgba(16,185,129,0.1)',
-          border: isDarkMode ? 'rgba(16,185,129,0.3)' : 'rgba(16,185,129,0.35)',
-          color: isDarkMode ? '#34d399' : '#047857',
+          bg: isDarkMode ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.1)',
+          border: isDarkMode ? 'rgba(245,158,11,0.3)' : 'rgba(245,158,11,0.35)',
+          color: isDarkMode ? '#fbbf24' : '#b45309',
         }
-      : downloadFeedback?.type === 'warning'
-        ? {
-            bg: isDarkMode ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.1)',
-            border: isDarkMode ? 'rgba(245,158,11,0.3)' : 'rgba(245,158,11,0.35)',
-            color: isDarkMode ? '#fbbf24' : '#b45309',
-          }
-        : {
-            bg: isDarkMode ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.1)',
-            border: isDarkMode ? 'rgba(239,68,68,0.3)' : 'rgba(239,68,68,0.35)',
-            color: isDarkMode ? '#f87171' : '#b91c1c',
-          };
+      : {
+          bg: isDarkMode ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.1)',
+          border: isDarkMode ? 'rgba(239,68,68,0.3)' : 'rgba(239,68,68,0.35)',
+          color: isDarkMode ? '#f87171' : '#b91c1c',
+        };
 
   return (
     <div>
