@@ -18,10 +18,15 @@
 
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   resolveActiveCvUrl,
   isCloudinaryRawUrl,
   getCloudinaryDownloadUrl,
+  formatCvDownloadError,
+  formatTerminalDownloadFeedback,
+  buildHeroDownloadFeedback,
   triggerCvDownload,
 } from '../src/utils/cvResolver.js';
 import { mapBackendContent, defaultContent } from '../src/store/contentStore.js';
@@ -364,15 +369,23 @@ describe('Phase 3 — Public Portfolio Dynamic CV Integration', () => {
       };
 
       const targetUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/cv.pdf';
-      await triggerCvDownload(targetUrl, 'Esubalew_Molla_Resume.pdf');
+      const result = await triggerCvDownload(targetUrl, 'Esubalew_Molla_Resume.pdf');
 
       assert.equal(createdTag, 'a');
       assert.equal(clicked, true);
       assert.equal(mockAnchor.href, 'blob:http://localhost:5173/mock-uuid-1234');
       assert.equal(mockAnchor.attributes['download'], 'Esubalew_Molla_Resume.pdf');
+      assert.equal(result.ok, true);
+      assert.equal(result.status, 200);
+      assert.equal(result.method, 'blob');
+      assert.equal(result.fallbackUsed, false);
+
+      // Verify object URL cleanup executes
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      assert.equal(objectUrlRevoked, true, 'Object URL must be revoked to prevent memory leaks');
     });
 
-      test('12c. triggerCvDownload falls back to original untransformed raw URL when fetch fails (never invalid transformed URL)', async () => {
+      test('12c. triggerCvDownload falls back to original untransformed raw URL on network/CORS exception without reporting success', async () => {
         let clicked = false;
         const mockAnchor = {
           href: '',
@@ -407,7 +420,7 @@ describe('Phase 3 — Public Portfolio Dynamic CV Integration', () => {
         };
 
         const targetUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/cv.pdf';
-        await triggerCvDownload(targetUrl, 'Esubalew_Resume.pdf');
+        const result = await triggerCvDownload(targetUrl, 'Esubalew_Resume.pdf');
 
         assert.equal(clicked, true);
         // Must navigate to original untransformed URL, NEVER to fl_attachment:...
@@ -415,6 +428,10 @@ describe('Phase 3 — Public Portfolio Dynamic CV Integration', () => {
         assert.ok(!mockAnchor.href.includes('fl_attachment'), 'Must never navigate to invalid fl_attachment URL');
         assert.equal(mockAnchor.target, '_blank');
         assert.equal(mockAnchor.rel, 'noopener noreferrer');
+        // Must NOT report a false success state
+        assert.equal(result.ok, false);
+        assert.equal(result.errorType, 'network');
+        assert.equal(result.fallbackUsed, true);
       });
 
       test('12d. isCloudinaryRawUrl correctly identifies raw delivery URLs and ignores other URLs', () => {
@@ -427,6 +444,180 @@ describe('Phase 3 — Public Portfolio Dynamic CV Integration', () => {
         assert.equal(isCloudinaryRawUrl(null), false);
         assert.equal(isCloudinaryRawUrl(undefined), false);
         assert.equal(isCloudinaryRawUrl(123), false);
+      });
+
+      // ─── Phase 4.6.5: HTTP Error & Failure Handling Tests ───────────────────
+      for (const statusCode of [401, 403, 404, 500]) {
+        test(`13. HTTP ${statusCode} prevents navigation, invalid download, and false success`, async () => {
+          let anchorCreated = false;
+          let clicked = false;
+          let objectUrlCreated = false;
+          let callbackError = null;
+
+          globalThis.window = {
+            location: { origin: 'http://localhost:5173' },
+            URL: {
+              createObjectURL() {
+                objectUrlCreated = true;
+                return 'blob:should-not-exist';
+              },
+              revokeObjectURL() {},
+            },
+          };
+
+          globalThis.document = {
+            createElement() {
+              anchorCreated = true;
+              return {
+                setAttribute() {},
+                click() {
+                  clicked = true;
+                },
+              };
+            },
+            body: {
+              appendChild() {},
+              removeChild() {},
+            },
+          };
+
+          globalThis.fetch = async () => ({
+            ok: false,
+            status: statusCode,
+            blob: async () => ({ size: 0, type: 'application/json' }),
+          });
+
+          const targetUrl = 'https://res.cloudinary.com/dxyarr4p8/raw/upload/v1795942325/portfolio-cv/cv_test.pdf';
+          const result = await triggerCvDownload(targetUrl, 'Esubalew_Molla_Resume.pdf', {
+            onError: (errResult) => {
+              callbackError = errResult;
+            },
+          });
+
+          assert.equal(result.ok, false, `HTTP ${statusCode} must return ok: false`);
+          assert.equal(result.status, statusCode);
+          assert.equal(result.errorType, 'http');
+          assert.equal(result.fallbackUsed, false, `HTTP ${statusCode} must not trigger direct-link navigation fallback`);
+          assert.equal(anchorCreated, false, `HTTP ${statusCode} must not create an anchor element`);
+          assert.equal(clicked, false, `HTTP ${statusCode} must not navigate or trigger download`);
+          assert.equal(objectUrlCreated, false, `HTTP ${statusCode} must not create an object URL`);
+          assert.ok(result.message.includes(String(statusCode)), `Message should reference HTTP ${statusCode}`);
+          assert.deepEqual(callbackError, result);
+        });
+      }
+
+      test('14. Empty or HTML blob responses are rejected cleanly without download or navigation', async () => {
+        let clicked = false;
+        let objectUrlCreated = false;
+
+        globalThis.window = {
+          location: { origin: 'http://localhost:5173' },
+          URL: {
+            createObjectURL() {
+              objectUrlCreated = true;
+              return 'blob:invalid';
+            },
+            revokeObjectURL() {},
+          },
+        };
+
+        globalThis.document = {
+          createElement() {
+            return {
+              setAttribute() {},
+              click() {
+                clicked = true;
+              },
+            };
+          },
+          body: {
+            appendChild() {},
+            removeChild() {},
+          },
+        };
+
+        globalThis.fetch = async () => ({
+          ok: true,
+          status: 200,
+          blob: async () => ({ size: 0, type: 'application/pdf' }),
+        });
+
+        const emptyResult = await triggerCvDownload('https://res.cloudinary.com/demo/raw/upload/v1/cv.pdf');
+        assert.equal(emptyResult.ok, false);
+        assert.equal(emptyResult.errorType, 'invalid_blob');
+        assert.equal(emptyResult.fallbackUsed, false);
+        assert.equal(clicked, false);
+        assert.equal(objectUrlCreated, false);
+
+        globalThis.fetch = async () => ({
+          ok: true,
+          status: 200,
+          blob: async () => ({ size: 512, type: 'text/html' }),
+        });
+
+        const htmlResult = await triggerCvDownload('https://res.cloudinary.com/demo/raw/upload/v1/cv.pdf');
+        assert.equal(htmlResult.ok, false);
+        assert.equal(htmlResult.errorType, 'invalid_blob');
+        assert.equal(htmlResult.fallbackUsed, false);
+        assert.equal(clicked, false);
+        assert.equal(objectUrlCreated, false);
+      });
+
+      test('15. Hero and Terminal download feedback helpers map success, HTTP error, and network fallback accurately', () => {
+        // Success
+        const successResult = { ok: true, status: 200, fileName: 'Esubalew_Molla_Resume.pdf', message: 'CV download started.' };
+        const heroSuccess = buildHeroDownloadFeedback(successResult);
+        const termSuccess = formatTerminalDownloadFeedback(successResult);
+        assert.equal(heroSuccess.type, 'success');
+        assert.equal(termSuccess.type, 'output');
+        assert.ok(termSuccess.content.includes('Download started'));
+
+        // HTTP 401 failure
+        const http401Result = {
+          ok: false,
+          status: 401,
+          errorType: 'http',
+          fallbackUsed: false,
+          message: formatCvDownloadError(401),
+        };
+        const hero401 = buildHeroDownloadFeedback(http401Result);
+        const term401 = formatTerminalDownloadFeedback(http401Result);
+        assert.equal(hero401.type, 'error');
+        assert.ok(hero401.message.includes('HTTP 401'));
+        assert.equal(term401.type, 'error');
+        assert.ok(term401.content.includes('Download failed:'));
+        assert.ok(term401.content.includes('HTTP 401'));
+
+        // Network/CORS fallback must NOT report success
+        const networkFallbackResult = {
+          ok: false,
+          status: null,
+          errorType: 'network',
+          fallbackUsed: true,
+          message: 'Direct download was blocked by network or CORS restrictions. Opened the document link in a new tab instead.',
+        };
+        const heroNet = buildHeroDownloadFeedback(networkFallbackResult);
+        const termNet = formatTerminalDownloadFeedback(networkFallbackResult);
+        assert.equal(heroNet.type, 'warning');
+        assert.equal(termNet.type, 'error');
+        assert.ok(!termNet.content.toLowerCase().includes('successfully'));
+      });
+
+      test('16. HeroSection, commandRegistry, and useTerminal wire CV download failure feedback without false success messages', () => {
+        const heroSrc = fs.readFileSync(path.resolve('frontend/src/sections/HeroSection.jsx'), 'utf8');
+        assert.ok(heroSrc.includes('buildHeroDownloadFeedback'), 'HeroSection must map download result to feedback');
+        assert.ok(heroSrc.includes('downloadFeedback'), 'HeroSection must render inline download feedback');
+        assert.ok(heroSrc.includes('await triggerCvDownload'), 'HeroSection must await triggerCvDownload');
+
+        const registrySrc = fs.readFileSync(path.resolve('frontend/src/components/Terminal/commandRegistry.js'), 'utf8');
+        assert.ok(
+          !registrySrc.includes('Resume dispatched successfully'),
+          'commandRegistry must not emit false success message before download verification'
+        );
+
+        const useTerminalSrc = fs.readFileSync(path.resolve('frontend/src/components/Terminal/useTerminal.js'), 'utf8');
+        assert.ok(useTerminalSrc.includes('formatTerminalDownloadFeedback'), 'useTerminal must format actual download outcome');
+        assert.ok(useTerminalSrc.includes('await triggerCvDownload'), 'useTerminal must await triggerCvDownload');
       });
 
     });
