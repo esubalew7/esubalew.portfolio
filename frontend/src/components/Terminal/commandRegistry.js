@@ -468,7 +468,7 @@ export function buildCommandRegistry({ content = {}, projects = [] } = {}) {
       response: () => {
         const custom = getCustomResponse('resume');
         if (custom) return custom;
-        return `Initiating download of Esubalew_Molla_Resume.pdf...\nResume dispatched successfully. Please check your browser's Downloads folder.`;
+        return `Initiating download of Esubalew_Molla_Resume.pdf...`;
       },
     };
   }
