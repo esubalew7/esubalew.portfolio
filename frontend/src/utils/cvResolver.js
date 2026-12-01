@@ -50,12 +50,26 @@ export function resolveActiveCvUrl(content) {
 }
 
 /**
+ * Detects whether a URL is a Cloudinary raw resource delivery URL.
+ * Raw assets in Cloudinary (e.g. /raw/upload/) do not support image/delivery transformations.
+ *
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function isCloudinaryRawUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  return url.includes('res.cloudinary.com') && /\/raw\/(upload|authenticated|private)\//.test(url);
+}
+
+/**
  * Transforms a Cloudinary URL to force attachment download with a specified filename.
- * Injects `fl_attachment:<filename>` into `/raw/upload/` or `/image/upload/`.
+ * Injects `fl_attachment:<filename>` into `/image/upload/` delivery URLs where transformations are supported.
+ * For `/raw/upload/` delivery URLs, transformations are NOT supported by Cloudinary and produce HTTP 400;
+ * raw URLs are preserved completely unchanged.
  *
  * @param {string} url - The CV URL
  * @param {string} [fileName] - Desired download filename
- * @returns {string} - Download-optimized URL
+ * @returns {string} - Download-optimized URL or original URL
  */
 export function getCloudinaryDownloadUrl(url, fileName = DEFAULT_CV_FILENAME) {
   if (!url || typeof url !== 'string') {
@@ -67,16 +81,19 @@ export function getCloudinaryDownloadUrl(url, fileName = DEFAULT_CV_FILENAME) {
     return cleanUrl;
   }
 
+  // Cloudinary raw resources (e.g. /raw/upload/) do not support transformations.
+  // Injecting fl_attachment or any transformation parameter causes Cloudinary to reject the request
+  // with HTTP 400 ("Invalid flag in transformation"). For raw resources, preserve the URL unchanged.
+  if (isCloudinaryRawUrl(cleanUrl)) {
+    return cleanUrl;
+  }
+
   // Avoid duplicating fl_attachment if already present
   if (cleanUrl.includes('fl_attachment')) {
     return cleanUrl;
   }
 
   const safeFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-
-  if (cleanUrl.includes('/raw/upload/')) {
-    return cleanUrl.replace('/raw/upload/', `/raw/upload/fl_attachment:${safeFileName}/`);
-  }
 
   if (cleanUrl.includes('/image/upload/')) {
     return cleanUrl.replace('/image/upload/', `/image/upload/fl_attachment:${safeFileName}/`);
@@ -140,7 +157,9 @@ export async function triggerCvDownload(url, fileName = DEFAULT_CV_FILENAME) {
       }
     }, 1500);
   } catch (err) {
-    // 3. Fallback: navigate or trigger via fl_attachment transformation to force attachment header
+    // 3. Fallback: For non-raw Cloudinary image URLs, getCloudinaryDownloadUrl applies fl_attachment.
+    // For Cloudinary raw resources, getCloudinaryDownloadUrl preserves targetUrl completely untransformed.
+    console.warn('[cvResolver] Cross-origin fetch failed for CV download, using direct link fallback:', err.message);
     const fallbackUrl = getCloudinaryDownloadUrl(targetUrl, fileName);
     const link = document.createElement('a');
     link.href = fallbackUrl;

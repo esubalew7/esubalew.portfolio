@@ -20,6 +20,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   resolveActiveCvUrl,
+  isCloudinaryRawUrl,
   getCloudinaryDownloadUrl,
   triggerCvDownload,
 } from '../src/utils/cvResolver.js';
@@ -286,133 +287,146 @@ describe('Phase 3 — Public Portfolio Dynamic CV Integration', () => {
     assert.equal(resolved, rawCloudinaryUrl);
   });
 
-  // ─── Scenario 12: External Cloudinary download behaves correctly ────────────
-  test('12. getCloudinaryDownloadUrl injects fl_attachment to overcome cross-origin download restrictions', () => {
-    const rawUrl = 'https://res.cloudinary.com/demo/raw/upload/v12345/portfolio-cv/mycv.pdf';
-    const downloadRaw = getCloudinaryDownloadUrl(rawUrl, 'Esubalew_Molla_Resume.pdf');
-    assert.equal(
-      downloadRaw,
-      'https://res.cloudinary.com/demo/raw/upload/fl_attachment:Esubalew_Molla_Resume.pdf/v12345/portfolio-cv/mycv.pdf'
-    );
+    // ─── Scenario 12: External Cloudinary download & raw resource handling ─────
+    test('12. getCloudinaryDownloadUrl preserves Cloudinary raw URLs unchanged without injecting transformations', () => {
+      const rawUrl = 'https://res.cloudinary.com/demo/raw/upload/v1795942325/portfolio-cv/cv_1795942324553_Esubalew-Molla-CV.pdf';
+      const downloadRaw = getCloudinaryDownloadUrl(rawUrl, 'Esubalew_Molla_Resume.pdf');
 
-    const imageUrl = 'https://res.cloudinary.com/demo/image/upload/v12345/portfolio-cv/mycv.pdf';
-    const downloadImage = getCloudinaryDownloadUrl(imageUrl, 'Esubalew_Molla_Resume.pdf');
-    assert.equal(
-      downloadImage,
-      'https://res.cloudinary.com/demo/image/upload/fl_attachment:Esubalew_Molla_Resume.pdf/v12345/portfolio-cv/mycv.pdf'
-    );
+      // Requirement 1 & 2: Raw URL remains completely unchanged, no fl_attachment inserted
+      assert.equal(downloadRaw, rawUrl);
+      assert.ok(!downloadRaw.includes('fl_attachment'), 'Must not contain fl_attachment in raw URL');
 
-    // Non-Cloudinary URLs remain untouched
-    const externalUrl = 'https://s3.amazonaws.com/bucket/resume.pdf';
-    assert.equal(getCloudinaryDownloadUrl(externalUrl), externalUrl);
+      // Requirement 3: Raw URL version and public ID are preserved
+      assert.ok(downloadRaw.includes('v1795942325'), 'Must preserve version segment');
+      assert.ok(downloadRaw.includes('portfolio-cv/cv_1795942324553_Esubalew-Molla-CV.pdf'), 'Must preserve public ID');
 
-    // Does not double-inject if fl_attachment is already present
-    assert.equal(getCloudinaryDownloadUrl(downloadRaw), downloadRaw);
-  });
+      // Requirement 4: Non-Cloudinary URLs remain untouched
+      const externalUrl = 'https://s3.amazonaws.com/bucket/resume.pdf';
+      assert.equal(getCloudinaryDownloadUrl(externalUrl), externalUrl);
 
-  test('12b. triggerCvDownload fetches blob for cross-origin URLs to guarantee native download', async () => {
-    let createdTag = null;
-    let clicked = false;
-    let objectUrlRevoked = false;
-    const mockBlob = { size: 1024, type: 'application/pdf' };
+      // Requirement 5: Existing non-raw URL behavior is preserved (/image/upload/)
+      const imageUrl = 'https://res.cloudinary.com/demo/image/upload/v12345/portfolio-cv/mycv.pdf';
+      const downloadImage = getCloudinaryDownloadUrl(imageUrl, 'Esubalew_Molla_Resume.pdf');
+      assert.equal(
+        downloadImage,
+        'https://res.cloudinary.com/demo/image/upload/fl_attachment:Esubalew_Molla_Resume.pdf/v12345/portfolio-cv/mycv.pdf'
+      );
+    });
 
-    const mockAnchor = {
-      href: '',
-      target: '',
-      rel: '',
-      attributes: {},
-      setAttribute(name, value) {
-        this.attributes[name] = value;
-      },
-      click() {
-        clicked = true;
-      },
-    };
+    test('12b. triggerCvDownload fetches blob for cross-origin URLs to guarantee native download', async () => {
+      let createdTag = null;
+      let clicked = false;
+      let objectUrlRevoked = false;
+      const mockBlob = { size: 1024, type: 'application/pdf' };
 
-    globalThis.window = {
-      location: { origin: 'http://localhost:5173' },
-      URL: {
-        createObjectURL(blob) {
-          return 'blob:http://localhost:5173/mock-uuid-1234';
+      const mockAnchor = {
+        href: '',
+        target: '',
+        rel: '',
+        attributes: {},
+        setAttribute(name, value) {
+          this.attributes[name] = value;
         },
-        revokeObjectURL(url) {
-          objectUrlRevoked = true;
+        click() {
+          clicked = true;
         },
-      },
-    };
-
-    globalThis.document = {
-      createElement(tag) {
-        createdTag = tag;
-        return mockAnchor;
-      },
-      body: {
-        appendChild(el) {},
-        removeChild(el) {},
-      },
-    };
-
-    globalThis.fetch = async (url) => {
-      return {
-        ok: true,
-        status: 200,
-        blob: async () => mockBlob,
       };
-    };
 
-    const targetUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/cv.pdf';
-    await triggerCvDownload(targetUrl, 'Esubalew_Molla_Resume.pdf');
+      globalThis.window = {
+        location: { origin: 'http://localhost:5173' },
+        URL: {
+          createObjectURL(blob) {
+            return 'blob:http://localhost:5173/mock-uuid-1234';
+          },
+          revokeObjectURL(url) {
+            objectUrlRevoked = true;
+          },
+        },
+      };
 
-    assert.equal(createdTag, 'a');
-    assert.equal(clicked, true);
-    assert.equal(mockAnchor.href, 'blob:http://localhost:5173/mock-uuid-1234');
-    assert.equal(mockAnchor.attributes['download'], 'Esubalew_Molla_Resume.pdf');
-  });
+      globalThis.document = {
+        createElement(tag) {
+          createdTag = tag;
+          return mockAnchor;
+        },
+        body: {
+          appendChild(el) { },
+          removeChild(el) { },
+        },
+      };
 
-  test('12c. triggerCvDownload falls back to fl_attachment when fetch fails', async () => {
-    let clicked = false;
-    const mockAnchor = {
-      href: '',
-      target: '',
-      rel: '',
-      attributes: {},
-      setAttribute(name, value) {
-        this.attributes[name] = value;
-      },
-      click() {
-        clicked = true;
-      },
-    };
+      globalThis.fetch = async (url) => {
+        return {
+          ok: true,
+          status: 200,
+          blob: async () => mockBlob,
+        };
+      };
 
-    globalThis.window = {
-      location: { origin: 'http://localhost:5173' },
-    };
+      const targetUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/cv.pdf';
+      await triggerCvDownload(targetUrl, 'Esubalew_Molla_Resume.pdf');
 
-    globalThis.document = {
-      createElement(tag) {
-        return mockAnchor;
-      },
-      body: {
-        appendChild(el) {},
-        removeChild(el) {},
-      },
-    };
+      assert.equal(createdTag, 'a');
+      assert.equal(clicked, true);
+      assert.equal(mockAnchor.href, 'blob:http://localhost:5173/mock-uuid-1234');
+      assert.equal(mockAnchor.attributes['download'], 'Esubalew_Molla_Resume.pdf');
+    });
 
-    // Simulate network error / CORS failure
-    globalThis.fetch = async () => {
-      throw new Error('CORS request blocked');
-    };
+      test('12c. triggerCvDownload falls back to original untransformed raw URL when fetch fails (never invalid transformed URL)', async () => {
+        let clicked = false;
+        const mockAnchor = {
+          href: '',
+          target: '',
+          rel: '',
+          attributes: {},
+          setAttribute(name, value) {
+            this.attributes[name] = value;
+          },
+          click() {
+            clicked = true;
+          },
+        };
 
-    const targetUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/cv.pdf';
-    await triggerCvDownload(targetUrl, 'Esubalew_Resume.pdf');
+        globalThis.window = {
+          location: { origin: 'http://localhost:5173' },
+        };
 
-    assert.equal(clicked, true);
-    assert.equal(
-      mockAnchor.href,
-      'https://res.cloudinary.com/demo/raw/upload/fl_attachment:Esubalew_Resume.pdf/v1/portfolio-cv/cv.pdf'
-    );
-    assert.equal(mockAnchor.target, '_blank');
-    assert.equal(mockAnchor.rel, 'noopener noreferrer');
-  });
+        globalThis.document = {
+          createElement(tag) {
+            return mockAnchor;
+          },
+          body: {
+            appendChild(el) { },
+            removeChild(el) { },
+          },
+        };
 
-});
+        // Simulate network error / CORS failure
+        globalThis.fetch = async () => {
+          throw new Error('CORS request blocked');
+        };
+
+        const targetUrl = 'https://res.cloudinary.com/demo/raw/upload/v1/portfolio-cv/cv.pdf';
+        await triggerCvDownload(targetUrl, 'Esubalew_Resume.pdf');
+
+        assert.equal(clicked, true);
+        // Must navigate to original untransformed URL, NEVER to fl_attachment:...
+        assert.equal(mockAnchor.href, targetUrl);
+        assert.ok(!mockAnchor.href.includes('fl_attachment'), 'Must never navigate to invalid fl_attachment URL');
+        assert.equal(mockAnchor.target, '_blank');
+        assert.equal(mockAnchor.rel, 'noopener noreferrer');
+      });
+
+      test('12d. isCloudinaryRawUrl correctly identifies raw delivery URLs and ignores other URLs', () => {
+        assert.equal(isCloudinaryRawUrl('https://res.cloudinary.com/demo/raw/upload/v1/cv.pdf'), true);
+        assert.equal(isCloudinaryRawUrl('https://res.cloudinary.com/demo/raw/authenticated/v1/cv.pdf'), true);
+        assert.equal(isCloudinaryRawUrl('https://res.cloudinary.com/demo/raw/private/v1/cv.pdf'), true);
+        assert.equal(isCloudinaryRawUrl('https://res.cloudinary.com/demo/image/upload/v1/cv.pdf'), false);
+        assert.equal(isCloudinaryRawUrl('https://s3.amazonaws.com/demo/raw/upload/v1/cv.pdf'), false);
+        assert.equal(isCloudinaryRawUrl('/resume.pdf'), false);
+        assert.equal(isCloudinaryRawUrl(null), false);
+        assert.equal(isCloudinaryRawUrl(undefined), false);
+        assert.equal(isCloudinaryRawUrl(123), false);
+      });
+
+    });
