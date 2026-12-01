@@ -103,19 +103,121 @@ export function getCloudinaryDownloadUrl(url, fileName = DEFAULT_CV_FILENAME) {
 }
 
 /**
+ * Formats a clear, visitor-friendly error message for failed HTTP CV downloads.
+ *
+ * @param {number|null} status - HTTP status code
+ * @returns {string}
+ */
+export function formatCvDownloadError(status) {
+  if (status === 401 || status === 403) {
+    return `CV download is currently unavailable (access denied: HTTP ${status}). Please try again later or reach out via the contact section.`;
+  }
+  if (status === 404) {
+    return 'CV document could not be found (HTTP 404). Please try again later.';
+  }
+  if (typeof status === 'number' && status >= 500) {
+    return `CV storage server error (HTTP ${status}). Please try again later.`;
+  }
+  if (typeof status === 'number' && status >= 400) {
+    return `Unable to download CV (HTTP ${status}). Please try again later.`;
+  }
+  return 'Unable to download CV at this time. Please try again later.';
+}
+
+/**
+ * Maps a `triggerCvDownload` result to a terminal line payload.
+ * Never reports a fallback or HTTP error as a successful download.
+ *
+ * @param {object} result - Result object returned by triggerCvDownload
+ * @returns {{ type: 'output'|'error', content: string }|null}
+ */
+export function formatTerminalDownloadFeedback(result) {
+  if (!result) return null;
+
+  if (result.ok) {
+    const fileLabel = result.fileName || DEFAULT_CV_FILENAME;
+    return {
+      type: 'output',
+      content: `Download started: ${fileLabel}. Please check your browser's Downloads folder.`,
+    };
+  }
+
+  if (result.fallbackUsed) {
+    return {
+      type: 'error',
+      content: result.message || 'Direct download was blocked by network or CORS restrictions. Opened the document link in a new tab instead.',
+    };
+  }
+
+  return {
+    type: 'error',
+    content: `Download failed: ${result.message || 'Unable to retrieve CV document.'}`,
+  };
+}
+
+/**
+ * Maps a `triggerCvDownload` result to a UI feedback state for Hero CTA.
+ *
+ * @param {object} result - Result object returned by triggerCvDownload
+ * @returns {{ type: 'success'|'warning'|'error', message: string }}
+ */
+export function buildHeroDownloadFeedback(result) {
+  if (!result) {
+    return {
+      type: 'error',
+      message: 'Unable to download CV at this time. Please try again later.',
+    };
+  }
+
+  if (result.ok) {
+    return {
+      type: 'success',
+      message: result.message || 'CV download started.',
+    };
+  }
+
+  return {
+    type: result.fallbackUsed ? 'warning' : 'error',
+    message: result.message || 'Unable to download CV at this time. Please try again later.',
+  };
+}
+
+/**
  * Triggers a file download in the browser, handling both same-origin local files
  * and cross-origin Cloudinary URLs where standard <a download> is blocked by browsers.
  *
+ * Returns a structured status object so callers can handle successes and failures
+ * without false-positive feedback or broken navigation on HTTP errors.
+ *
  * @param {string} url - Target CV URL
  * @param {string} [fileName] - File download name
- * @returns {Promise<void>}
+ * @param {object} [options] - Optional callbacks ({ onSuccess, onError })
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   status: number|null,
+ *   method?: string,
+ *   errorType?: string,
+ *   fallbackUsed: boolean,
+ *   fallbackUrl?: string,
+ *   url: string,
+ *   fileName: string,
+ *   message: string
+ * }>}
  */
-export async function triggerCvDownload(url, fileName = DEFAULT_CV_FILENAME) {
+export async function triggerCvDownload(url, fileName = DEFAULT_CV_FILENAME, options = {}) {
   const targetUrl = url ? url.trim() : DEFAULT_FALLBACK_CV;
 
   // SSR / Node environment safeguard
   if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return;
+    return {
+      ok: false,
+      status: null,
+      errorType: 'unsupported_environment',
+      fallbackUsed: false,
+      url: targetUrl,
+      fileName,
+      message: 'CV download is only supported in a browser environment.',
+    };
   }
 
   const isLocal =
@@ -133,33 +235,29 @@ export async function triggerCvDownload(url, fileName = DEFAULT_CV_FILENAME) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    return;
+
+    const result = {
+      ok: true,
+      status: 200,
+      method: 'local',
+      fallbackUsed: false,
+      url: targetUrl,
+      fileName,
+      message: 'CV download started.',
+    };
+    options?.onSuccess?.(result);
+    return result;
   }
 
   // 2. Cross-origin remote URL (e.g. Cloudinary)
   // Fetch as blob to generate same-origin object URL so modern browsers honor download attribute
+  let response;
   try {
-    const response = await fetch(targetUrl, { mode: 'cors' });
-    if (!response.ok) {
-      throw new Error(`HTTP error ${response.status}`);
-    }
-    const blob = await response.blob();
-    const blobUrl = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = blobUrl;
-    link.setAttribute('download', fileName);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => {
-      if (typeof window !== 'undefined' && window.URL && typeof window.URL.revokeObjectURL === 'function') {
-        window.URL.revokeObjectURL(blobUrl);
-      }
-    }, 1500);
-  } catch (err) {
-    // 3. Fallback: For non-raw Cloudinary image URLs, getCloudinaryDownloadUrl applies fl_attachment.
-    // For Cloudinary raw resources, getCloudinaryDownloadUrl preserves targetUrl completely untransformed.
-    console.warn('[cvResolver] Cross-origin fetch failed for CV download, using direct link fallback:', err.message);
+    response = await fetch(targetUrl, { mode: 'cors' });
+  } catch (networkErr) {
+    // Genuine network or CORS exception: fall back to direct untransformed link,
+    // but explicitly report ok: false so callers never announce a verified download.
+    console.warn('[cvResolver] Cross-origin fetch failed for CV download, using direct link fallback:', networkErr?.message || networkErr);
     const fallbackUrl = getCloudinaryDownloadUrl(targetUrl, fileName);
     const link = document.createElement('a');
     link.href = fallbackUrl;
@@ -168,5 +266,97 @@ export async function triggerCvDownload(url, fileName = DEFAULT_CV_FILENAME) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+
+    const result = {
+      ok: false,
+      status: null,
+      errorType: 'network',
+      fallbackUsed: true,
+      fallbackUrl,
+      url: targetUrl,
+      fileName,
+      message: 'Direct download was blocked by network or CORS restrictions. Opened the document link in a new tab instead.',
+    };
+    options?.onError?.(result);
+    return result;
+  }
+
+  // HTTP errors (e.g. 400, 401, 403, 404, 5xx):
+  // Do NOT navigate automatically to the failing URL and do NOT trigger an invalid download.
+  if (!response || !response.ok) {
+    const status = response?.status ?? null;
+    const result = {
+      ok: false,
+      status,
+      errorType: 'http',
+      fallbackUsed: false,
+      url: targetUrl,
+      fileName,
+      message: formatCvDownloadError(status),
+    };
+    options?.onError?.(result);
+    return result;
+  }
+
+  let blobUrl = null;
+  try {
+    const blob = await response.blob();
+    const isEmptyBlob = !blob || (typeof blob.size === 'number' && blob.size === 0);
+    const isHtmlResponse = typeof blob?.type === 'string' && blob.type.toLowerCase().includes('text/html');
+
+    if (isEmptyBlob || isHtmlResponse) {
+      const result = {
+        ok: false,
+        status: response.status,
+        errorType: 'invalid_blob',
+        fallbackUsed: false,
+        url: targetUrl,
+        fileName,
+        message: 'Received an empty or invalid document response. Unable to download CV.',
+      };
+      options?.onError?.(result);
+      return result;
+    }
+
+    blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.setAttribute('download', fileName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    setTimeout(() => {
+      if (typeof window !== 'undefined' && window.URL && typeof window.URL.revokeObjectURL === 'function') {
+        window.URL.revokeObjectURL(blobUrl);
+      }
+    }, 1500);
+
+    const result = {
+      ok: true,
+      status: response.status,
+      method: 'blob',
+      fallbackUsed: false,
+      url: targetUrl,
+      fileName,
+      message: 'CV download started.',
+    };
+    options?.onSuccess?.(result);
+    return result;
+  } catch (blobErr) {
+    if (blobUrl && typeof window !== 'undefined' && window.URL && typeof window.URL.revokeObjectURL === 'function') {
+      window.URL.revokeObjectURL(blobUrl);
+    }
+    const result = {
+      ok: false,
+      status: response.status,
+      errorType: 'blob_error',
+      fallbackUsed: false,
+      url: targetUrl,
+      fileName,
+      message: blobErr?.message || 'Failed to process the downloaded CV document.',
+    };
+    options?.onError?.(result);
+    return result;
   }
 }
